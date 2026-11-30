@@ -126,7 +126,7 @@ func Auth(users *user.Service, cfg Config) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		current, err := users.Authenticate(c.Request.Context(), token)
+		current, renewed, err := users.Authenticate(c.Request.Context(), token)
 		if err != nil {
 			if errors.Is(err, user.ErrDisabled) {
 				ClearSessionCookie(c, cfg)
@@ -137,6 +137,10 @@ func Auth(users *user.Service, cfg Config) gin.HandlerFunc {
 			responses.Fail(c, responses.CodeUnauthenticated, "登录已失效，请重新登录")
 			c.Abort()
 			return
+		}
+		// 滑动续期：会话被延长时同步刷新浏览器 Cookie，否则 Cookie 会先到期
+		if renewed {
+			SetSessionCookie(c, cfg, token)
 		}
 		c.Set(contextUser, current)
 		c.Set(contextToken, token)

@@ -180,7 +180,14 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 用途：① 对话每轮注入「当前时间 + 当前位置」（`runtimeContext`）；② 登录写入 `last_login_city`。
 - 配置：`app.yaml` 的 `geo.enabled / endpoint / timeout_sec / cache_hours`，环境变量 `DEEPTALK_GEO_*`。
 
-### 7.2.3 会话批量删除
+### 7.2.3 会话有效期（滑动续期）
+
+- 语义是**滑动窗口**：7 天没活动就失效；期间只要用过一次，就从那次活动重新算 7 天。
+- 实现在 `user.Service.Authenticate` → `renewSession`：**剩余有效期不足 TTL 一半**才写库续期，避免每个请求都 UPDATE；续期成功时 `Auth` 中间件会重发 Cookie（`SetSessionCookie`），否则浏览器 Cookie 会先到期。
+- 续期只延长 `expires_at`，不碰 `revoked_at` / `disabled`：被撤销的会话、被限制的账号不会因为续期复活。
+- 调整时长只改 `auth.session_ttl_hours`（默认 168）或 `DEEPTALK_SESSION_TTL_HOURS`。
+
+### 7.2.4 会话批量删除
 
 `POST /api/v1/c/conversations/batch-delete`（body `{ids:[…]}`，上限 200）。服务端只删属于当前用户的会话，返回 `{deleted, ids}`；前端侧栏「管理」进入勾选模式，底部删除条二次确认后一次删完，被删的当前会话会清空右侧。
 

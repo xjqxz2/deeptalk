@@ -379,6 +379,12 @@ func dalFindSessionByTokenHash(ctx context.Context, db *gorm.DB, tokenHash strin
 	return &session, nil
 }
 
+// dalExtendSession 把会话过期时间推到新的时间点。
+func dalExtendSession(ctx context.Context, db *gorm.DB, sessionID uint, expiresAt time.Time) error {
+	return db.WithContext(ctx).Model(&Session{}).Where("id = ?", sessionID).
+		Update("expires_at", expiresAt).Error
+}
+
 // dalUpdateSessionSignKey 给会话补发签名 key id。
 func dalUpdateSessionSignKey(ctx context.Context, db *gorm.DB, sessionID uint, keyID string) error {
 	return db.WithContext(ctx).Model(&Session{}).Where("id = ?", sessionID).

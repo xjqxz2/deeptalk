@@ -63,7 +63,7 @@ func TestRegisterLoginAndRoles(t *testing.T) {
 	if token == "" {
 		t.Fatal("session token should not be empty")
 	}
-	authed, err := svc.Authenticate(ctx, token)
+	authed, _, err := svc.Authenticate(ctx, token)
 	if err != nil || authed.ID != first.ID {
 		t.Fatalf("authenticate: %v, user=%v", err, authed)
 	}
@@ -117,7 +117,7 @@ func TestLoginLockAndDisabled(t *testing.T) {
 		t.Fatalf("disable: %v", err)
 	}
 	// 受限时全部会话被撤销，因此表现为会话失效；登录侧返回 ErrDisabled
-	if _, err := svc.Authenticate(ctx, token); !errors.Is(err, ErrUnauthenticated) {
+	if _, _, err := svc.Authenticate(ctx, token); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("authenticate disabled err = %v, want ErrUnauthenticated", err)
 	}
 	if _, _, err := svc.Login(ctx, "normal@example.com", "DeepTalk123", meta); !errors.Is(err, ErrDisabled) {

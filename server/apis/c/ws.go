@@ -241,7 +241,7 @@ func (h *WSController) authenticate(c *gin.Context) (*user.User, error) {
 		candidates = append(candidates, query)
 	}
 	for _, token := range candidates {
-		current, err := h.users.Authenticate(c.Request.Context(), token)
+		current, _, err := h.users.Authenticate(c.Request.Context(), token)
 		if err == nil && current != nil {
 			return current, nil
 		}

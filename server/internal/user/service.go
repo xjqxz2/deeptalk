@@ -204,23 +204,46 @@ func (s *Service) Login(ctx context.Context, email, password string, meta Reques
 
 // Authenticate 校验会话 token 并返回用户。
 // 任何无效、过期、撤销、用户被限制的情况都返回 ErrUnauthenticated 或 ErrDisabled。
-func (s *Service) Authenticate(ctx context.Context, token string) (*User, error) {
+func (s *Service) Authenticate(ctx context.Context, token string) (*User, bool, error) {
 	if strings.TrimSpace(token) == "" {
-		return nil, ErrUnauthenticated
+		return nil, false, ErrUnauthenticated
 	}
 	sum := sha256Hex(token)
 	session, err := dalFindSession(ctx, s.db, sum)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	u, err := dalFindByID(ctx, s.db, session.UserID)
 	if err != nil {
-		return nil, ErrUnauthenticated
+		return nil, false, ErrUnauthenticated
 	}
 	if u.Disabled {
-		return nil, ErrDisabled
+		return nil, false, ErrDisabled
 	}
-	return u, nil
+	return u, s.renewSession(ctx, session), nil
+}
+
+// renewSession 实现滑动过期：只要用户还在活动，就把 7 天从头算。
+// 只在「剩余有效期不足一半」时写库，避免每个请求都产生一次 UPDATE。
+// 返回是否真的续期了，调用方据此刷新浏览器 Cookie 的 Max-Age。
+func (s *Service) renewSession(ctx context.Context, session *Session) bool {
+	ttl := s.opt.SessionTTL
+	if ttl <= 0 {
+		return false
+	}
+	now := time.Now()
+	remaining := time.Until(session.ExpiresAt)
+	// 剩余还很长：不写库，也不刷新 Cookie
+	if remaining > ttl/2 {
+		return false
+	}
+	expiresAt := now.Add(ttl)
+	if err := dalExtendSession(ctx, s.db, session.ID, expiresAt); err != nil {
+		// 续期失败不影响本次请求，下一次请求会再尝试
+		return false
+	}
+	session.ExpiresAt = expiresAt
+	return true
 }
 
 // SetWeChatOpenID 绑定小程序 openid；同一个 openid 不能绑定到多个账号。
