@@ -39,7 +39,7 @@ func (b *browserMCP) CallTool(_ context.Context, name string, args any) (string,
 // TestAvailableToolsGatesBrowser 校验没有浏览器能力时不下发 browser 工具。
 func TestAvailableToolsGatesBrowser(t *testing.T) {
 	plain := NewService(nil, nil, nil, nil, nil, nil, Config{})
-	for _, tool := range plain.availableTools() {
+	for _, tool := range plain.availableTools(context.Background(), 1) {
 		if tool.Function.Name == "browser" {
 			t.Fatal("browser tool should not be exposed without MCP")
 		}
@@ -54,7 +54,7 @@ func TestAvailableToolsGatesBrowser(t *testing.T) {
 	})
 	withBrowser := NewService(nil, nil, nil, searcher, nil, nil, Config{})
 	found := false
-	for _, tool := range withBrowser.availableTools() {
+	for _, tool := range withBrowser.availableTools(context.Background(), 1) {
 		if tool.Function.Name == "browser" {
 			found = true
 		}

@@ -194,6 +194,17 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 
 `POST /api/v1/c/conversations/batch-delete`（body `{ids:[…]}`，上限 200）。服务端只删属于当前用户的会话，返回 `{deleted, ids}`；前端侧栏「管理」进入勾选模式，底部删除条二次确认后一次删完，被删的当前会话会清空右侧。
 
+### 7.2.5 个人 MCP 与 Skill（用户自带能力）
+
+- 目录 `internal/personal`：`personal_mcp_servers` / `personal_skills` 两张表，全部按 `user_id` 隔离，**读写都强制带 user_id**，越权一律返回 1004。
+- **只支持 HTTP 传输**（`http` = Streamable HTTP，`sse` = 旧版）。**不提供 stdio**：那等于在服务进程里执行用户提交的命令。端点做 SSRF 校验：只允许 http/https（生产强制 https），DNS 解析后拒绝回环与私网地址。
+- 会话按服务器缓存复用（`pool`），配置变更/关闭/删除时 `dropConnection` 丢弃，避免连着旧配置。
+- 对话集成：`availableTools` 合并「内置 + SSH MCP + 用户自己的 MCP」，工具名冲突时保留先出现的；`skillPrompt` 把启用的 Skill 正文拼进 system prompt，总长上限 20000 字符。
+- 配额：免费版 MCP 5 个 / Skill 10 个，其余套餐不限（`-1` 表示不限）。Skill 上传 .zip ≤2MB，取 `SKILL.md`（或任一 .md），front matter 的 `description` 作为描述。
+- **前端入口**：C 端 `/personal` 页（`ui/c/src/pages/personal/PersonalPage.vue`，挂在 ChatLayout 下保留侧栏），入口在顶栏头像菜单与侧栏用户卡片的「MCP 与 Skill」。
+- 请求头**不回填**（`has_headers` 只给布尔）：里面通常是 API Key，编辑时留空表示不改，传 `{}` 才是清空。
+- **坑**：`Enabled bool` 字段不能带 `gorm:"default:true"`——GORM 会把零值 `false` 当「未设置」而写成默认值，导致关闭状态存不进去。改成 `not null` + 代码显式赋值，并用 `Select("*")` 创建。
+
 ### 7.3 小程序 WebSocket
 
 `/api/v1/c/ws`，帧格式 `{type, ...}`：`send / stop / interject`。**`ws.send(frame)` 内部已经 `JSON.stringify`，调用方必须传对象，不能传字符串**（否则服务端解析失败直接断连）。
@@ -320,4 +331,5 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - `docs/qa/ux/` — 交互测试截图（pwa / admin / uni）
 - `docs/qa/regress/` — 回归证据（b / c / c2 / c3）
 - `SPEC.md` — 接口与数据模型规范
+- `SPEC_v1.1.0.md` — 个人 MCP 与 Skill 的接口契约（v1.0.0 的增补）
 - `ChatDemo.md` — 流式交错（思考 ↔ 工具）协议说明

@@ -18,6 +18,7 @@ import (
 	"deeptalk/internal/geo"
 	"deeptalk/internal/mcp"
 	"deeptalk/internal/memo"
+	"deeptalk/internal/personal"
 	"deeptalk/internal/provider"
 	"deeptalk/internal/search"
 	"deeptalk/internal/setting"
@@ -31,22 +32,23 @@ type Emitter func(event string, payload any) error
 
 // Config 是流式回答的策略参数。
 type Config struct {
-	MaxOutputTokens  int           // 单次最大输出 tokens
-	FirstByteTimeout time.Duration // 上游首字节超时
-	ReasoningEffort  string        // 深度思考强度：low / medium / high
-	CompactRatio     float64       // 上下文达到窗口的百分比时压缩
-	KeepRatio        float64       // 压缩后保留最近上下文的比例
-	CacheIdleHours   int           // 空闲多久后尝试在缓存失效前压缩
-	IdleMinTokens    int           // 空闲压缩的最小 token 数
-	Geo              *geo.Service  // IP 定位服务
-	Location         string        // IP 定位失败时的位置兜底
-	Timezone         string        // IP 定位失败时的时区兜底
-	MaxSitesPerTurn  int           // 单次回答最多打开多少个网页
-	MaxToolRounds    int           // 单次回答最多多少轮工具调用（安全阀）
-	Compliance       TextChecker   // 小程序端内容安全；nil 表示不校验
-	Billing          Billing       // 套餐限额与计费；nil 表示不限制
-	Memos            *memo.Service // 小橘灵感录；nil 表示不启用
-	ToolClient       ToolCaller    // 外部 MCP 工具（SSH 运维）；nil 表示不启用
+	MaxOutputTokens  int               // 单次最大输出 tokens
+	FirstByteTimeout time.Duration     // 上游首字节超时
+	ReasoningEffort  string            // 深度思考强度：low / medium / high
+	CompactRatio     float64           // 上下文达到窗口的百分比时压缩
+	KeepRatio        float64           // 压缩后保留最近上下文的比例
+	CacheIdleHours   int               // 空闲多久后尝试在缓存失效前压缩
+	IdleMinTokens    int               // 空闲压缩的最小 token 数
+	Geo              *geo.Service      // IP 定位服务
+	Personal         *personal.Service // 个人 MCP 工具与 Skill，可为空
+	Location         string            // IP 定位失败时的位置兜底
+	Timezone         string            // IP 定位失败时的时区兜底
+	MaxSitesPerTurn  int               // 单次回答最多打开多少个网页
+	MaxToolRounds    int               // 单次回答最多多少轮工具调用（安全阀）
+	Compliance       TextChecker       // 小程序端内容安全；nil 表示不校验
+	Billing          Billing           // 套餐限额与计费；nil 表示不限制
+	Memos            *memo.Service     // 小橘灵感录；nil 表示不启用
+	ToolClient       ToolCaller        // 外部 MCP 工具（SSH 运维）；nil 表示不启用
 }
 
 // ToolCaller 是外部 MCP 工具的最小接口，便于测试替换。
@@ -89,6 +91,7 @@ type Service struct {
 	cfg         Config              // 流式策略
 	compacting  sync.Map            // conversationID -> 正在压缩，避免重复触发
 	geo         *geo.Service        // IP 定位（与账号模块共用）
+	personal    *personal.Service   // 用户自己的 MCP 工具与 Skill
 }
 
 // NewService 创建会话服务。
@@ -122,7 +125,7 @@ func NewService(db *gorm.DB, providers *provider.Service, users *user.Service, s
 	}
 	return &Service{
 		db: db, providers: providers, users: users, search: searcher,
-		attachments: attachments, settings: settings, cfg: cfg, toolClient: cfg.ToolClient, geo: cfg.Geo,
+		attachments: attachments, settings: settings, cfg: cfg, toolClient: cfg.ToolClient, geo: cfg.Geo, personal: cfg.Personal,
 	}
 }
 
@@ -433,6 +436,9 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 	executeTool := func(call provider.ToolCall) (string, error) {
 		// 外部 MCP 工具（SSH）：owner 必须在服务端强制注入，模型无法伪造，
 		// 否则任何人都能拿别人的会话 ID 或密钥去连机器。
+		if s.isPersonalTool(ctx, userID, call.Name) {
+			return s.runPersonalTool(ctx, call, userID, emit)
+		}
 		if s.isExternalTool(call.Name) {
 			return s.runExternalTool(ctx, call, userID, emit, emitActivity)
 		}
@@ -786,7 +792,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 	var genErr error
 	producedAny := false
 	for idx, candidate := range candidates {
-		used, produced, gerr := s.generate(ctx, candidate.model, candidate.prov, history, effectiveThinking, reasoningEffort, maxTokens, s.availableTools(), executeTool, emitDelta)
+		used, produced, gerr := s.generate(ctx, candidate.model, candidate.prov, history, effectiveThinking, reasoningEffort, maxTokens, s.availableTools(ctx, userID), executeTool, emitDelta)
 		producedAny = producedAny || produced
 		if gerr == nil {
 			usage = used
@@ -931,8 +937,8 @@ func claimSites(urls []string, remaining int) ([]string, int) {
 }
 
 // availableTools 返回当前环境真正可用的工具，避免把不可用的能力描述给模型。
-func (s *Service) availableTools() []provider.Tool {
-	tools := make([]provider.Tool, 0, 3)
+func (s *Service) availableTools(ctx context.Context, userID uint) []provider.Tool {
+	tools := make([]provider.Tool, 0, 8)
 	builtin := s.settings != nil && s.settings.Get(context.Background(), setting.KeySearchProvider, "self") == "builtin"
 	if s.search != nil && s.search.Enabled() && !builtin {
 		tools = append(tools, webSearchTool)
@@ -945,7 +951,30 @@ func (s *Service) availableTools() []provider.Tool {
 	}
 	tools = append(tools, renderUITool)
 	// 外部 MCP 工具（SSH 运维）：schema 由 MCP server 声明，这里原样透传
+	known := make(map[string]struct{}, len(tools))
+	for _, item := range tools {
+		known[item.Function.Name] = struct{}{}
+	}
 	for _, item := range s.externalTools() {
+		if _, ok := known[item.Name]; ok {
+			continue
+		}
+		known[item.Name] = struct{}{}
+		tools = append(tools, provider.Tool{
+			Type: "function",
+			Function: provider.ToolFunction{
+				Name:        item.Name,
+				Description: item.Description,
+				Parameters:  item.InputSchema,
+			},
+		})
+	}
+	// 用户自己的 MCP 工具：只汇总本人启用中的服务器，名字冲突时保留内置工具
+	for _, item := range s.personalTools(ctx, userID) {
+		if _, ok := known[item.Name]; ok {
+			continue
+		}
+		known[item.Name] = struct{}{}
 		tools = append(tools, provider.Tool{
 			Type: "function",
 			Function: provider.ToolFunction{
@@ -956,6 +985,14 @@ func (s *Service) availableTools() []provider.Tool {
 		})
 	}
 	return tools
+}
+
+// personalTools 返回该用户启用的个人 MCP 工具；未配置时为空。
+func (s *Service) personalTools(ctx context.Context, userID uint) []personal.ToolInfo {
+	if s.personal == nil || userID == 0 {
+		return nil
+	}
+	return s.personal.UserTools(ctx, userID)
 }
 
 // runExternalTool 执行一条外部 MCP 工具调用，并注入 owner。
@@ -1001,6 +1038,43 @@ func (s *Service) runExternalTool(
 	})
 
 	out, err := s.toolClient.CallTool(ctx, call.Name, args)
+	if err != nil {
+		_ = emit("tool_result", map[string]any{"id": toolID, "ok": false})
+		return fmt.Sprintf("工具执行失败：%v", err), nil
+	}
+	_ = emit("tool_result", map[string]any{"id": toolID, "ok": true})
+	return out, nil
+}
+
+// isPersonalTool 判断工具是否来自用户自己的 MCP 服务器。
+func (s *Service) isPersonalTool(ctx context.Context, userID uint, name string) bool {
+	for _, item := range s.personalTools(ctx, userID) {
+		if item.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// runPersonalTool 执行一条用户个人 MCP 工具调用，并把过程推给前端。
+func (s *Service) runPersonalTool(ctx context.Context, call provider.ToolCall, userID uint, emit Emitter) (string, error) {
+	if s.personal == nil {
+		return "该工具不可用", nil
+	}
+	args := make(map[string]any)
+	if raw := strings.TrimSpace(call.Arguments); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &args); err != nil {
+			return "", fmt.Errorf("invalid %s arguments: %w", call.Name, err)
+		}
+	}
+	toolID := "mcp-" + call.ID
+	if toolID == "mcp-" {
+		toolID = "mcp-" + call.Name
+	}
+	_ = emit("tool_call", map[string]any{
+		"id": toolID, "name": call.Name, "kind": "mcp", "input": args,
+	})
+	out, err := s.personal.CallTool(ctx, userID, call.Name, args)
 	if err != nil {
 		_ = emit("tool_result", map[string]any{"id": toolID, "ok": false})
 		return fmt.Sprintf("工具执行失败：%v", err), nil
@@ -1773,6 +1847,53 @@ Button 必须包含 child 和 action，例如 {"id":"btn","component":"Button","
 	},
 }
 
+// skillPrompt 把用户启用的 Skill 拼成系统提示片段。
+// 总长限制 20000 字符，避免把上下文撑爆；没有启用项时返回空串。
+func (s *Service) skillPrompt(ctx context.Context, userID uint) string {
+	if s.personal == nil || userID == 0 {
+		return ""
+	}
+	items := s.personal.UserSkills(ctx, userID)
+	if len(items) == 0 {
+		return ""
+	}
+	var builder strings.Builder
+	builder.WriteString("\n\n下面是用户启用的技能说明（仅在相关任务中使用，不要主动复述）：")
+	budget := 20000 - builder.Len()
+	for _, item := range items {
+		body := strings.TrimSpace(item.Content)
+		if body == "" {
+			continue
+		}
+		if len([]rune(body)) > budget {
+			body = string([]rune(body)[:maxInt(budget, 0)])
+		}
+		if body == "" {
+			break
+		}
+		builder.WriteString("\n\n### ")
+		builder.WriteString(item.Name)
+		builder.WriteString("\n")
+		builder.WriteString(body)
+		budget -= len([]rune(body))
+		if budget <= 0 {
+			break
+		}
+	}
+	if builder.Len() <= 60 {
+		return ""
+	}
+	return builder.String()
+}
+
+// maxInt 返回较大值。
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
 // systemPrompt 对齐 DeepSeek 官网的自然对话体验：
 // 简单问题直接回答，不套固定结构；复杂任务才按需给步骤与代码。
 const systemPrompt = `你是小橘，一个真诚、自然、乐于助人的 AI 助手。
@@ -1813,13 +1934,19 @@ func (s *Service) firstByteTimeout(ctx context.Context) time.Duration {
 // buildHistory 组装完整上下文：系统提示 + 历史摘要 + 摘要边界之后的原始消息。
 // 消息不再固定截断为 20 条；超过窗口阈值时由后台压缩前缀，当前请求继续用旧上下文。
 func (s *Service) buildHistory(ctx context.Context, conv *Conversation, untilMessageID uint, runtimeInfo string) ([]provider.ChatMessage, int, error) {
+	return s.buildHistoryFor(ctx, conv.UserID, conv, untilMessageID, runtimeInfo)
+}
+
+// buildHistoryFor 是 buildHistory 的实现：额外按用户注入其启用的 Skill 说明。
+func (s *Service) buildHistoryFor(ctx context.Context, userID uint, conv *Conversation, untilMessageID uint, runtimeInfo string) ([]provider.ChatMessage, int, error) {
 	rows, err := dalMessagesBefore(ctx, s.db, conv.ID, conv.SummaryUntilID, untilMessageID)
 	if err != nil {
 		return nil, 0, err
 	}
 	history := make([]provider.ChatMessage, 0, len(rows)+2)
-	history = append(history, provider.ChatMessage{Role: "system", Content: systemPrompt})
-	tokens := estimateTokens(systemPrompt)
+	prompt := systemPrompt + s.skillPrompt(ctx, userID)
+	history = append(history, provider.ChatMessage{Role: "system", Content: prompt})
+	tokens := estimateTokens(prompt)
 	if strings.TrimSpace(conv.Summary) != "" {
 		content := "以下是此前对话的结构化压缩摘要，请把它当作已经发生过的上下文：\n" + conv.Summary
 		history = append(history, provider.ChatMessage{Role: "system", Content: content})

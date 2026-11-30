@@ -122,6 +122,20 @@ export function formatBytes(bytes: number): string {
   return `${mb.toFixed(mb >= 10 ? 0 : 1)} MB`
 }
 
+/**
+ * 小文件大小：512 B / 48 KB / 1.6 MB。
+ * 说明：formatBytes 只到 MB，Skill 包这类 2MB 以内的文件会显示成 0.5 MB，
+ * 精度不够；这里补一档 KB，并去掉小数末尾多余的 0。
+ */
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  const kb = bytes / 1024
+  if (kb < 1024) return `${trimZero(kb >= 100 ? kb.toFixed(0) : kb.toFixed(1))} KB`
+  const mb = kb / 1024
+  return `${trimZero(mb >= 10 ? mb.toFixed(1) : mb.toFixed(2))} MB`
+}
+
 /** 套餐名称。 */
 export function planLabel(plan: string): string {
   return PLAN_LABELS[plan] ?? plan

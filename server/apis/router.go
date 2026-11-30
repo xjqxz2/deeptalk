@@ -16,6 +16,7 @@ import (
 	"deeptalk/internal/billing"
 	"deeptalk/internal/chat"
 	"deeptalk/internal/memo"
+	"deeptalk/internal/personal"
 	"deeptalk/internal/provider"
 	"deeptalk/internal/security"
 	"deeptalk/internal/setting"
@@ -48,6 +49,7 @@ type Deps struct {
 	WeChat      *wechat.Manager     // 小程序 access_token（未配置时为 nil）
 	Billing     *billing.Service    // 套餐限额与计费
 	Memos       *memo.Service       // 小橘灵感录
+	Personal    *personal.Service   // 个人 MCP 与 Skill
 }
 
 // NewRouter 装配全部路由、中间件与静态资源。
@@ -77,6 +79,7 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 	chatController := capi.NewChatController(deps.Chats)
 	wsController := capi.NewWSController(deps.Chats, deps.Users, cfg.Auth)
 	memoController := capi.NewMemoController(deps.Memos)
+	personalController := capi.NewPersonalController(deps.Personal)
 	bMemoController := b.NewMemoController(deps.Memos, deps.Audits)
 	memoMCP := memo.Handler(deps.Memos)
 	attachmentController := capi.NewAttachmentController(deps.Attachments)
@@ -113,6 +116,18 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 		cGroup.PATCH("/auth/location", authController.UpdateLocation)
 		cGroup.GET("/usage", authController.Usage)
 		cGroup.GET("/models", authController.Models)
+		// 个人 MCP 与 Skill：只能管理自己的记录
+		cGroup.GET("/personal/quota", personalController.Quota)
+		cGroup.GET("/personal/mcp", personalController.ListMCP)
+		cGroup.POST("/personal/mcp", personalController.CreateMCP)
+		cGroup.PATCH("/personal/mcp/:id", personalController.UpdateMCP)
+		cGroup.DELETE("/personal/mcp/:id", personalController.DeleteMCP)
+		cGroup.POST("/personal/mcp/:id/test", personalController.TestMCP)
+		cGroup.GET("/personal/skills", personalController.ListSkills)
+		cGroup.POST("/personal/skills", personalController.UploadSkill)
+		cGroup.PATCH("/personal/skills/:id", personalController.UpdateSkill)
+		cGroup.DELETE("/personal/skills/:id", personalController.DeleteSkill)
+
 		cGroup.GET("/memos", memoController.List)
 		cGroup.POST("/memos", memoController.Create)
 		cGroup.PATCH("/memos/:id", memoController.Update)

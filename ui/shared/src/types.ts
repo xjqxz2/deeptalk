@@ -425,3 +425,79 @@ export interface MemoStats {
   users: number
   daily: Array<{ date: string; count: number }>
 }
+
+/* ---------- 个人 MCP 与 Skill（SPEC v1.1.0） ---------- */
+
+/** MCP 传输方式：http = Streamable HTTP，sse = 旧版 SSE。 */
+export type MCPTransport = 'http' | 'sse'
+
+/**
+ * 个人 MCP 与 Skill 的配额快照。
+ * 说明：limit 为 -1 表示不限，页面需显示「不限」而不是数字。
+ */
+export interface PersonalQuota {
+  /** 已用 MCP 服务器数 */
+  mcp_used: number
+  /** MCP 上限，-1 不限 */
+  mcp_limit: number
+  /** 已用 Skill 数 */
+  skill_used: number
+  /** Skill 上限，-1 不限 */
+  skill_limit: number
+  /** 当前套餐编码，如 free / pro */
+  plan: string
+}
+
+/**
+ * 个人 MCP 服务器。
+ * 注意：服务端只回传 has_headers，不回传请求头具体值，避免令牌泄露；
+ * 因此编辑时无法回填原有请求头，只能整体覆盖或清除。
+ */
+export interface PersonalMCPServer {
+  id: number
+  name: string
+  url: string
+  transport: MCPTransport
+  enabled: boolean
+  /** 最近一次探测到的工具数 */
+  tool_count: number
+  /** 最近一次连接错误，空串表示正常 */
+  last_error: string
+  /** 最近一次探测时间，从未探测为 null */
+  last_checked_at: string | null
+  /** 是否已配置自定义请求头（不含具体值） */
+  has_headers: boolean
+  created_at: string
+}
+
+/** 个人 Skill；列表接口不下发正文，只给摘要与长度。 */
+export interface PersonalSkill {
+  id: number
+  name: string
+  description: string
+  /** zip 内文件数 */
+  file_count: number
+  /** 原始 zip 字节数 */
+  size_bytes: number
+  enabled: boolean
+  created_at: string
+}
+
+/**
+ * 新建 / 修改 MCP 服务器的请求体。
+ * 修改（PATCH）时只传要改的字段：服务端把缺省字段当作「不修改」，
+ * 但 headers 只要传了（哪怕是 {}）就会整体覆盖，所以不修改时不要带这个字段。
+ */
+export interface MCPServerPayload {
+  name?: string
+  url?: string
+  transport?: MCPTransport
+  headers?: Record<string, string>
+  enabled?: boolean
+}
+
+/** 修改 Skill 的请求体：只改名称或开关。 */
+export interface SkillPayload {
+  name?: string
+  enabled?: boolean
+}

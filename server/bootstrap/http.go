@@ -16,6 +16,7 @@ import (
 	"deeptalk/internal/compliance"
 	"deeptalk/internal/geo"
 	"deeptalk/internal/memo"
+	"deeptalk/internal/personal"
 	"deeptalk/internal/provider"
 	"deeptalk/internal/search"
 	"deeptalk/internal/setting"
@@ -53,6 +54,8 @@ func (a *App) startHTTP(ctx context.Context) error {
 		DefaultQuota:  cfg.Auth.DefaultQuotaTokens,
 		Geo:           geoService,
 	})
+	// 个人 MCP 与 Skill：生产环境要求 https，避免明文传输令牌
+	personalService := personal.NewService(a.DB, cfg.App.Env != "dev")
 	providers := provider.NewService(a.DB, cfg.Security.Secret, cfg.App.Env == "dev", settings, audits)
 	attachments, err := attachment.NewService(a.DB, cfg.Uploads.Dir, int64(cfg.Uploads.MaxMB)<<20)
 	if err != nil {
@@ -111,6 +114,7 @@ func (a *App) startHTTP(ctx context.Context) error {
 	chats := chat.NewService(a.DB, providers, users, searcher, attachments, settings, chat.Config{
 		ToolClient:      a.SSHMCP,
 		Memos:           memos,
+		Personal:        personalService,
 		ReasoningEffort: cfg.Upstream.ReasoningEffort,
 		CompactRatio:    cfg.Context.CompactRatio,
 		KeepRatio:       cfg.Context.KeepRatio,
@@ -147,6 +151,7 @@ func (a *App) startHTTP(ctx context.Context) error {
 		WeChat:      a.WeChat,
 		Billing:     billingService,
 		Memos:       memos,
+		Personal:    personalService,
 	}, a.Log)
 
 	listener, err := net.Listen("tcp", cfg.App.Addr)

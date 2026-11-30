@@ -7,6 +7,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { message, Modal } from 'ant-design-vue'
 import {
+  ApiOutlined,
   DeleteOutlined,
   EditOutlined,
   LogoutOutlined,
@@ -215,7 +216,14 @@ function onItemMenu(info: { key: string }, item: Conversation): void {
 function onUserMenu(info: { key: string }): void {
   if (info.key === 'install') void installApp()
   if (info.key === 'account') accountOpen.value = true
+  if (info.key === 'personal') void openPersonal()
   if (info.key === 'logout') void logout()
+}
+
+/** 打开个人 MCP 与 Skill 页；移动端先收起抽屉，避免遮挡新页面。 */
+async function openPersonal(): Promise<void> {
+  app.closeMobileSidebar()
+  await router.push({ name: 'personal' })
 }
 
 /** 退出登录：先二次确认，避免误触掉线。 */
@@ -407,6 +415,10 @@ function conversationTime(item: Conversation): string {
               <a-menu-item key="account">
                 <UserOutlined />
                 账号与密码
+              </a-menu-item>
+              <a-menu-item key="personal">
+                <ApiOutlined />
+                MCP 与 Skill
               </a-menu-item>
               <a-menu-item key="logout">
                 <LogoutOutlined />

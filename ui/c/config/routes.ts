@@ -22,6 +22,13 @@ export const appRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/chat/ChatSessionPage.vue'),
         meta: { title: '对话', requiresAuth: true },
       },
+      {
+        // 个人 MCP 与 Skill：挂在 ChatLayout 下，保留侧栏便于回到对话
+        path: 'personal',
+        name: 'personal',
+        component: () => import('@/pages/personal/PersonalPage.vue'),
+        meta: { title: 'MCP 与 Skill', requiresAuth: true },
+      },
     ],
   },
   {
