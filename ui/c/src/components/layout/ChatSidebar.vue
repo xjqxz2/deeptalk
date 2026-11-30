@@ -366,7 +366,7 @@ function onUserMenu(info: { key: string }): void {
   if (info.key === 'logout') void logout()
 }
 
-/** 打开个人 MCP 管理或个人 Skill 管理页；移动端先收起抽屉，避免遮挡新页面。 */
+/** 打开 MCP 管理或 Skill 管理页；移动端先收起抽屉，避免遮挡新页面。 */
 async function openPersonal(name: 'personal-mcp' | 'personal-skills'): Promise<void> {
   app.closeMobileSidebar()
   await router.push({ name })
@@ -567,11 +567,11 @@ function conversationTime(item: Conversation): string {
               </a-menu-item>
               <a-menu-item key="personal-mcp">
                 <ApiOutlined />
-                个人 MCP 管理
+                MCP 管理
               </a-menu-item>
               <a-menu-item key="personal-skills">
                 <FileZipOutlined />
-                个人 Skill 管理
+                Skill 管理
               </a-menu-item>
               <a-menu-item key="logout">
                 <LogoutOutlined />

@@ -201,7 +201,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 会话按服务器缓存复用（`pool`），配置变更/关闭/删除时 `dropConnection` 丢弃，避免连着旧配置。
 - 对话集成：`availableTools` 合并「内置 + SSH MCP + 用户自己的 MCP」，工具名冲突时保留先出现的；`skillPrompt` 把启用的 Skill 正文拼进 system prompt，总长上限 20000 字符。
 - 配额：免费版 MCP 5 个 / Skill 10 个，其余套餐不限（`-1` 表示不限）。Skill 上传 .zip ≤2MB，取 `SKILL.md`（或任一 .md），front matter 的 `description` 作为描述。
-- **前端入口**：`PersonalPage.vue` 一个组件、两条路由——`/personal/mcp`（个人 MCP 管理）与 `/personal/skills`（个人 Skill 管理），`/personal` 重定向到 MCP。菜单里是**两个独立项**（顶栏头像菜单与侧栏用户卡片各一处），点谁就直达对应 Tab；切 Tab 时用 `router.replace` 同步地址栏，刷新与分享链接保持状态。
+- **前端入口**：`PersonalPage.vue` 一个组件、两条路由——`/personal/mcp`（MCP 管理）与 `/personal/skills`（Skill 管理），`/personal` 重定向到 MCP。菜单里是**两个独立项**（顶栏头像菜单与侧栏用户卡片各一处），点谁就直达对应 Tab；切 Tab 时用 `router.replace` 同步地址栏，刷新与分享链接保持状态。
 - 请求头**不回填**（`has_headers` 只给布尔）：里面通常是 API Key，编辑时留空表示不改，传 `{}` 才是清空。
 - **坑**：`Enabled bool` 字段不能带 `gorm:"default:true"`——GORM 会把零值 `false` 当「未设置」而写成默认值，导致关闭状态存不进去。改成 `not null` + 代码显式赋值，并用 `Select("*")` 创建。
 

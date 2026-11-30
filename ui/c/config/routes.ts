@@ -28,13 +28,13 @@ export const appRoutes: RouteRecordRaw[] = [
         path: 'personal/mcp',
         name: 'personal-mcp',
         component: () => import('@/pages/personal/PersonalPage.vue'),
-        meta: { title: '个人 MCP 管理', requiresAuth: true },
+        meta: { title: 'MCP 管理', requiresAuth: true },
       },
       {
         path: 'personal/skills',
         name: 'personal-skills',
         component: () => import('@/pages/personal/PersonalPage.vue'),
-        meta: { title: '个人 Skill 管理', requiresAuth: true },
+        meta: { title: 'Skill 管理', requiresAuth: true },
       },
       {
         // 旧地址兜底：/personal 跳到 MCP 管理

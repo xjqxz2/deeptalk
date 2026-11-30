@@ -35,8 +35,8 @@ const shareOpen = ref(false)
 const title = computed(() => {
   if (route.name === 'chat-empty') return '新对话'
   // 个人 MCP 与 Skill 页没有会话，标题固定
-  if (route.name === 'personal-mcp') return '个人 MCP 管理'
-  if (route.name === 'personal-skills') return '个人 Skill 管理'
+  if (route.name === 'personal-mcp') return 'MCP 管理'
+  if (route.name === 'personal-skills') return 'Skill 管理'
   return chat.current?.title || '对话'
 })
 
@@ -60,7 +60,7 @@ function onUserMenu(info: { key: string }): void {
   if (info.key === 'logout') void logout()
 }
 
-/** 打开个人 MCP 管理或个人 Skill 管理页。 */
+/** 打开 MCP 管理或 Skill 管理页。 */
 async function openPersonal(name: 'personal-mcp' | 'personal-skills'): Promise<void> {
   await router.push({ name })
 }
@@ -131,11 +131,11 @@ async function logout(): Promise<void> {
             </a-menu-item>
             <a-menu-item key="personal-mcp">
               <ApiOutlined />
-              个人 MCP 管理
+              MCP 管理
             </a-menu-item>
             <a-menu-item key="personal-skills">
               <FileZipOutlined />
-              个人 Skill 管理
+              Skill 管理
             </a-menu-item>
             <a-menu-item key="logout">
               <LogoutOutlined />
