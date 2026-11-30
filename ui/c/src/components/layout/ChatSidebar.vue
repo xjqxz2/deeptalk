@@ -3,7 +3,7 @@
  * 对话侧栏：新建、搜索、按今天/7 天/30 天分组的历史、用量与账号。
  * 1024 以下折叠为 64px 图标条；768 以下变为抽屉式覆盖层。
  */
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { message, Modal } from 'ant-design-vue'
 import {
@@ -84,6 +84,117 @@ function onSidebarLeave(): void {
 /** 组件卸载时清理定时器，避免在已销毁的组件上改状态。 */
 onBeforeUnmount(() => {
   if (hoverTimer) clearTimeout(hoverTimer)
+})
+
+// ---------- 移动端滑动手势 ----------
+// 从左边缘向右滑拉出侧栏，在侧栏上向左滑收起；拖动过程跟随手指。
+
+/** 侧栏根节点，用于读取宽度并写临时位移。 */
+const asideRef = ref<HTMLElement | null>(null)
+/** 边缘触发区宽度（px）：只有从屏幕最左侧这一带开始才算「拉出」手势。 */
+const EDGE_ZONE = 28
+/** 判定为横向滑动的最小位移；小于它视为点击或纵向滚动。 */
+const SWIPE_SLOP = 8
+/** 松手时判断是否算完成的位移比例（相对侧栏宽度）。 */
+const COMMIT_RATIO = 0.35
+
+/** 当前手势方向：none 未开始，open 拉出，close 收起。 */
+let swipeMode: 'none' | 'open' | 'close' = 'none'
+let startX = 0
+let startY = 0
+let startAt = 0
+/** 最近一次移动的有效拖动距离（px，恒为正）；速度判定必须用它，不能用 transform 值。 */
+let lastDistance = 0
+let tracking = false
+let axisLocked = false
+
+/** 手势开始：根据抽屉状态与触点位置决定这次是拉出还是收起。 */
+function onTouchStart(event: TouchEvent): void {
+  if (!app.isMobile || event.touches.length !== 1) return
+  const touch = event.touches[0]
+  startX = touch.clientX
+  startY = touch.clientY
+  startAt = Date.now()
+  lastDistance = 0
+  axisLocked = false
+  tracking = false
+  if (!asideRef.value) return
+  const box = asideRef.value.getBoundingClientRect()
+  if (!app.mobileSidebarOpen) {
+    // 抽屉关闭：只有从左侧边缘起手才算拉出
+    swipeMode = touch.clientX <= EDGE_ZONE ? 'open' : 'none'
+  } else {
+    // 抽屉打开：从抽屉内部起手才算收起
+    const inside = touch.clientX >= box.left && touch.clientX <= box.right
+    swipeMode = inside ? 'close' : 'none'
+  }
+}
+
+/** 手势移动：锁定横向后跟随手指位移，纵向滚动时立即放弃。 */
+function onTouchMove(event: TouchEvent): void {
+  if (swipeMode === 'none' || !asideRef.value || event.touches.length !== 1) return
+  const touch = event.touches[0]
+  const dx = touch.clientX - startX
+  const dy = touch.clientY - startY
+  if (!axisLocked) {
+    if (Math.abs(dx) < SWIPE_SLOP && Math.abs(dy) < SWIPE_SLOP) return
+    // 纵向意图更强：交给页面滚动，本次不再接管
+    if (Math.abs(dy) > Math.abs(dx) * 1.2) {
+      swipeMode = 'none'
+      return
+    }
+    axisLocked = true
+    tracking = true
+    asideRef.value.style.transition = 'none'
+  }
+  const width = asideRef.value.offsetWidth || 280
+  let offset: number
+  if (swipeMode === 'open') {
+    // 关闭态基线是 -width，向右拖最多到 0
+    offset = Math.min(0, -width + Math.max(0, dx))
+    lastDistance = Math.max(0, dx)
+  } else {
+    // 打开态基线是 0，向左拖为负
+    offset = Math.min(0, dx)
+    lastDistance = Math.max(0, -dx)
+  }
+  asideRef.value.style.transform = `translateX(${offset}px)`
+}
+
+/** 手势结束：按位移比例或快速滑动决定完成还是回弹。 */
+function onTouchEnd(): void {
+  const mode = swipeMode
+  swipeMode = 'none'
+  if (!tracking || !asideRef.value) {
+    tracking = false
+    return
+  }
+  tracking = false
+  const width = asideRef.value.offsetWidth || 280
+  const elapsed = Math.max(1, Date.now() - startAt)
+  // 速度按实际拖动距离算，不能用 transform 的绝对值（那会把基线算进去）
+  const velocity = lastDistance / elapsed
+  // 位移够多，或者「快速一划」（位移不大但速度够快，且已拖出一点余量）
+  const committed = lastDistance >= width * COMMIT_RATIO ||
+    (velocity > 0.5 && lastDistance > SWIPE_SLOP * 3)
+  asideRef.value.style.transition = ''
+  asideRef.value.style.transform = ''
+  if (!committed) return
+  app.mobileSidebarOpen = mode === 'open'
+}
+
+onMounted(() => {
+  document.addEventListener('touchstart', onTouchStart, { passive: true })
+  document.addEventListener('touchmove', onTouchMove, { passive: true })
+  document.addEventListener('touchend', onTouchEnd, { passive: true })
+  document.addEventListener('touchcancel', onTouchEnd, { passive: true })
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('touchstart', onTouchStart)
+  document.removeEventListener('touchmove', onTouchMove)
+  document.removeEventListener('touchend', onTouchEnd)
+  document.removeEventListener('touchcancel', onTouchEnd)
 })
 const user = computed(() => userStore.user)
 const usage = computed(() => userStore.usage)
@@ -292,6 +403,7 @@ function conversationTime(item: Conversation): string {
 
 <template>
   <aside
+    ref="asideRef"
     class="chat-sidebar"
     :class="{ collapsed, mobile: app.isMobile, 'mobile-open': app.mobileSidebarOpen, 'hover-expanded': hoverExpanded }"
     aria-label="对话历史"
