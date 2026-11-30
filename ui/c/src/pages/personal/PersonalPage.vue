@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 个人 MCP 与 Skill 管理页（路由 /personal）。
+ * 个人 MCP 与 Skill 管理页（路由 /personal/mcp 与 /personal/skills，同一个组件两个 Tab）。
  *
  * 说明：
  * - 两个 Tab：「MCP 服务器」与「Skill」，各自顶部展示配额；
@@ -10,7 +10,8 @@
  * - 删除确认用 Modal.confirm 包 Promise：它返回的是控制器而不是 Promise，
  *   直接 await 会跳过用户确认（本项目踩过的坑）。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Modal, message } from 'ant-design-vue'
 import {
   ApiOutlined,
@@ -46,7 +47,17 @@ const MAX_SKILL_BYTES = 2 * 1024 * 1024
 const pageRef = ref<HTMLElement | null>(null)
 
 /** 当前 Tab：mcp = MCP 服务器，skill = Skill。 */
-const activeTab = ref('mcp')
+const route = useRoute()
+const router = useRouter()
+
+/**
+ * 当前 Tab：由路由决定（/personal/mcp 或 /personal/skills），
+ * 这样两个菜单入口可以各自直达，刷新和分享链接也能保持。
+ */
+function tabFromRoute(): string {
+  return route.name === 'personal-skills' ? 'skill' : 'mcp'
+}
+const activeTab = ref(tabFromRoute())
 
 /** 配额快照；加载完成前为 null。 */
 const quota = ref<PersonalQuota | null>(null)
@@ -188,10 +199,21 @@ async function loadAll(): Promise<void> {
   }
 }
 
-/** 切换 Tab：只接受两个合法值，避免脏 key。 */
+/** 切换 Tab：只接受两个合法值，避免脏 key；同时同步地址栏。 */
 function onTabChange(key: string | number): void {
-  activeTab.value = key === 'skill' ? 'skill' : 'mcp'
+  const next = key === 'skill' ? 'skill' : 'mcp'
+  activeTab.value = next
+  const target = next === 'skill' ? 'personal-skills' : 'personal-mcp'
+  if (route.name !== target) void router.replace({ name: target })
 }
+
+/** 路由变化时（如从菜单再次进入）同步 Tab。 */
+watch(
+  () => route.name,
+  () => {
+    activeTab.value = tabFromRoute()
+  },
+)
 
 /** 打开新建表单。 */
 function openCreateForm(): void {

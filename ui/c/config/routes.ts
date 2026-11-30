@@ -24,10 +24,22 @@ export const appRoutes: RouteRecordRaw[] = [
       },
       {
         // 个人 MCP 与 Skill：挂在 ChatLayout 下，保留侧栏便于回到对话
-        path: 'personal',
-        name: 'personal',
+        // 个人 MCP 与个人 Skill 分成两个入口，各自直达对应 Tab
+        path: 'personal/mcp',
+        name: 'personal-mcp',
         component: () => import('@/pages/personal/PersonalPage.vue'),
-        meta: { title: 'MCP 与 Skill', requiresAuth: true },
+        meta: { title: '个人 MCP 管理', requiresAuth: true },
+      },
+      {
+        path: 'personal/skills',
+        name: 'personal-skills',
+        component: () => import('@/pages/personal/PersonalPage.vue'),
+        meta: { title: '个人 Skill 管理', requiresAuth: true },
+      },
+      {
+        // 旧地址兜底：/personal 跳到 MCP 管理
+        path: 'personal',
+        redirect: { name: 'personal-mcp' },
       },
     ],
   },

@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Modal } from 'ant-design-vue'
 import {
   ApiOutlined,
+  FileZipOutlined,
   LogoutOutlined,
   MenuOutlined,
   MobileOutlined,
@@ -34,7 +35,8 @@ const shareOpen = ref(false)
 const title = computed(() => {
   if (route.name === 'chat-empty') return '新对话'
   // 个人 MCP 与 Skill 页没有会话，标题固定
-  if (route.name === 'personal') return 'MCP 与 Skill'
+  if (route.name === 'personal-mcp') return '个人 MCP 管理'
+  if (route.name === 'personal-skills') return '个人 Skill 管理'
   return chat.current?.title || '对话'
 })
 
@@ -53,13 +55,14 @@ async function newChat(): Promise<void> {
 function onUserMenu(info: { key: string }): void {
   if (info.key === 'install') void installApp()
   if (info.key === 'account') accountOpen.value = true
-  if (info.key === 'personal') void openPersonal()
+  if (info.key === 'personal-mcp') void openPersonal('personal-mcp')
+  if (info.key === 'personal-skills') void openPersonal('personal-skills')
   if (info.key === 'logout') void logout()
 }
 
-/** 打开个人 MCP 与 Skill 页。 */
-async function openPersonal(): Promise<void> {
-  await router.push({ name: 'personal' })
+/** 打开个人 MCP 管理或个人 Skill 管理页。 */
+async function openPersonal(name: 'personal-mcp' | 'personal-skills'): Promise<void> {
+  await router.push({ name })
 }
 
 /** 更多菜单。 */
@@ -126,9 +129,13 @@ async function logout(): Promise<void> {
               <UserOutlined />
               账号与密码
             </a-menu-item>
-            <a-menu-item key="personal">
+            <a-menu-item key="personal-mcp">
               <ApiOutlined />
-              MCP 与 Skill
+              个人 MCP 管理
+            </a-menu-item>
+            <a-menu-item key="personal-skills">
+              <FileZipOutlined />
+              个人 Skill 管理
             </a-menu-item>
             <a-menu-item key="logout">
               <LogoutOutlined />
