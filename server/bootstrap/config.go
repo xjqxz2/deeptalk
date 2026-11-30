@@ -124,10 +124,12 @@ type SSHMCPConfig struct {
 // GeoConfig 保存 IP 定位配置。
 // 只做城市级定位，不采集浏览器精确坐标。
 type GeoConfig struct {
-	Enabled    bool   `yaml:"enabled"`     // 是否启用 IP 定位
-	Endpoint   string `yaml:"endpoint"`    // 定位服务端点，{ip} 会被替换
-	TimeoutSec int    `yaml:"timeout_sec"` // 单次查询超时（秒）
-	CacheHours int    `yaml:"cache_hours"` // 结果缓存时长（小时）
+	Enabled        bool     `yaml:"enabled"`         // 是否启用 IP 定位
+	Endpoints      []string `yaml:"endpoints"`       // 端点列表，按顺序兜底；{ip} 会被替换
+	Endpoint       string   `yaml:"endpoint"`        // 单端点覆盖（兼容旧配置），非空时只用它
+	TimeoutSec     int      `yaml:"timeout_sec"`     // 单次查询超时（秒）
+	CacheHours     int      `yaml:"cache_hours"`     // 成功结果缓存时长（小时）
+	FailureMinutes int      `yaml:"failure_minutes"` // 失败结果缓存时长（分钟）
 }
 
 // WeChatConfig 保存微信小程序相关配置。
@@ -302,6 +304,9 @@ func applyEnvOverrides(cfg *Config) {
 	if v := os.Getenv("DEEPTALK_GEO_ENDPOINT"); v != "" {
 		cfg.Geo.Endpoint = v
 	}
+	if v := os.Getenv("DEEPTALK_GEO_ENDPOINTS"); v != "" {
+		cfg.Geo.Endpoints = strings.Split(v, ",")
+	}
 	if v := os.Getenv("DEEPTALK_GEO_TIMEOUT_SEC"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			cfg.Geo.TimeoutSec = n
@@ -358,6 +363,9 @@ func validateConfig(cfg *Config) error {
 	}
 	if cfg.Geo.CacheHours <= 0 {
 		cfg.Geo.CacheHours = 12
+	}
+	if cfg.Geo.FailureMinutes <= 0 {
+		cfg.Geo.FailureMinutes = 5
 	}
 	if cfg.Context.CompactRatio <= 0 || cfg.Context.CompactRatio >= 1 {
 		cfg.Context.CompactRatio = 0.85

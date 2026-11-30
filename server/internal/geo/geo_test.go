@@ -101,3 +101,36 @@ func TestClientIPFromForwardedHeader(t *testing.T) {
 	}
 	t.Fatal("203.0.113.9 should not be private")
 }
+
+// TestLookupFallsThroughEndpoints 主源失败时应自动切到备用源。
+func TestLookupFallsThroughEndpoints(t *testing.T) {
+	primary := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	backup := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"city":"Hangzhou","region":"Zhejiang","country":"CN"}`))
+	})
+	svc := NewService(Options{Endpoints: []string{primary.URL + "/{ip}", backup.URL + "/{ip}"}, Timeout: time.Second})
+	loc, ok := svc.Lookup(context.Background(), "114.114.114.114")
+	if !ok || loc.City != "Hangzhou" {
+		t.Fatalf("should fall through to the backup endpoint, got %+v ok=%v", loc, ok)
+	}
+}
+
+// TestFailureIsCachedBriefly 全部端点失败后要短暂缓存失败，避免连续重试加剧限流。
+func TestFailureIsCachedBriefly(t *testing.T) {
+	var calls int
+	srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	svc := NewService(Options{Endpoint: srv.URL + "/{ip}", Timeout: time.Second, FailureTTL: time.Minute})
+	for i := 0; i < 3; i++ {
+		if _, ok := svc.Lookup(context.Background(), "8.8.4.4"); ok {
+			t.Fatal("expected failure")
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("upstream calls = %d, want 1 (failure cached)", calls)
+	}
+}

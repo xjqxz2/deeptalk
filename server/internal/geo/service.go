@@ -14,31 +14,46 @@ import (
 
 // Options 是定位服务的构造参数。
 type Options struct {
-	Endpoint string        // 端点模板，{ip} 会被替换；默认 ipapi.co
-	Timeout  time.Duration // 单次查询超时
-	TTL      time.Duration // 结果缓存时长
-	Fallback Location      // 私网或查询失败时的兜底位置
+	Endpoints  []string      // 端点模板列表，按顺序尝试；{ip} 会被替换
+	Endpoint   string        // 单个端点（兼容旧配置），优先于 Endpoints
+	Timeout    time.Duration // 单次查询超时
+	TTL        time.Duration // 成功结果缓存时长
+	FailureTTL time.Duration // 失败结果缓存时长，避免连续打限流的上游
+	Fallback   Location      // 私网或查询失败时的兜底位置
 }
 
-// DefaultEndpoint 是默认的免费定位服务，无需 Key。
-const DefaultEndpoint = "https://ipapi.co/{ip}/json/"
+// DefaultEndpoints 是默认的免费定位服务（按顺序兜底），都不需要 Key。
+// ipinfo 作主源：它的限流阈值更宽松；ipapi.co 作为备用。
+var DefaultEndpoints = []string{
+	"https://ipinfo.io/{ip}/json",
+	"https://ipapi.co/{ip}/json/",
+}
 
 // Service 把 IP 解析成地理位置，带进程内缓存与超时保护。
 type Service struct {
-	mu       sync.Mutex
-	cache    map[string]cacheEntry
-	endpoint string
-	timeout  time.Duration
-	ttl      time.Duration
-	fallback Location
-	client   *http.Client
+	mu         sync.Mutex
+	cache      map[string]cacheEntry
+	endpoints  []string
+	timeout    time.Duration
+	ttl        time.Duration
+	failureTTL time.Duration
+	fallback   Location
+	client     *http.Client
 }
 
 // NewService 创建定位服务。
 func NewService(opts Options) *Service {
-	endpoint := strings.TrimSpace(opts.Endpoint)
-	if endpoint == "" {
-		endpoint = DefaultEndpoint
+	endpoints := make([]string, 0, len(opts.Endpoints)+1)
+	for _, item := range opts.Endpoints {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			endpoints = append(endpoints, trimmed)
+		}
+	}
+	if single := strings.TrimSpace(opts.Endpoint); single != "" {
+		endpoints = []string{single}
+	}
+	if len(endpoints) == 0 {
+		endpoints = DefaultEndpoints
 	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
@@ -48,13 +63,18 @@ func NewService(opts Options) *Service {
 	if ttl <= 0 {
 		ttl = 12 * time.Hour
 	}
+	failureTTL := opts.FailureTTL
+	if failureTTL <= 0 {
+		failureTTL = 5 * time.Minute
+	}
 	return &Service{
-		cache:    make(map[string]cacheEntry),
-		endpoint: endpoint,
-		timeout:  timeout,
-		ttl:      ttl,
-		fallback: opts.Fallback,
-		client:   &http.Client{Timeout: timeout},
+		cache:      make(map[string]cacheEntry),
+		endpoints:  endpoints,
+		timeout:    timeout,
+		ttl:        ttl,
+		failureTTL: failureTTL,
+		fallback:   opts.Fallback,
+		client:     &http.Client{Timeout: timeout},
 	}
 }
 
@@ -79,30 +99,37 @@ func (s *Service) Lookup(ctx context.Context, rawIP string) (Location, bool) {
 		return s.fallback, false
 	}
 	key := ip.String()
-	if cached, ok := s.cached(key); ok {
-		return cached, true
+	if location, ok, cached := s.cached(key); cached {
+		return location, ok
 	}
-	location, ok := s.query(ctx, key)
-	if !ok {
-		return s.fallback, false
+	for _, endpoint := range s.endpoints {
+		location, ok := s.query(ctx, endpoint, key)
+		if ok {
+			s.store(key, location, false)
+			return location, true
+		}
 	}
-	s.store(key, location)
-	return location, true
+	// 全部端点失败：短暂缓存失败，避免下一批请求继续打限流的上游
+	s.store(key, Location{}, true)
+	return s.fallback, false
 }
 
-// cached 读取未过期的缓存。
-func (s *Service) cached(key string) (Location, bool) {
+// cached 读取未过期的缓存；第三项表示是否命中缓存。
+func (s *Service) cached(key string) (Location, bool, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.cache[key]
 	if !ok || time.Now().After(entry.expires) {
-		return Location{}, false
+		return Location{}, false, false
 	}
-	return entry.location, true
+	if entry.failure {
+		return s.fallback, false, true
+	}
+	return entry.location, true, true
 }
 
 // store 写入缓存，顺便清掉过期条目，避免长期运行后无界增长。
-func (s *Service) store(key string, location Location) {
+func (s *Service) store(key string, location Location, failure bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -113,14 +140,18 @@ func (s *Service) store(key string, location Location) {
 			}
 		}
 	}
-	s.cache[key] = cacheEntry{location: location, expires: now.Add(s.ttl)}
+	ttl := s.ttl
+	if failure {
+		ttl = s.failureTTL
+	}
+	s.cache[key] = cacheEntry{location: location, expires: now.Add(ttl), failure: failure}
 }
 
-// query 调用定位服务。
-func (s *Service) query(ctx context.Context, ip string) (Location, bool) {
+// query 调用单个定位服务端点。
+func (s *Service) query(ctx context.Context, endpoint, ip string) (Location, bool) {
 	lookupCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
-	endpoint := strings.ReplaceAll(s.endpoint, "{ip}", url.PathEscape(ip))
+	endpoint = strings.ReplaceAll(endpoint, "{ip}", url.PathEscape(ip))
 	req, err := http.NewRequestWithContext(lookupCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return Location{}, false

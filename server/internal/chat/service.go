@@ -1864,6 +1864,10 @@ func (s *Service) lookupLocation(ctx context.Context, clientIP string) (string, 
 	}
 	location, ok := s.geo.Lookup(ctx, clientIP)
 	if !ok {
+		// 定位失败（私网、上游限流、超时）：静默回退到配置兜底，不打扰用户
+		slog.Debug("geo lookup failed", "ip", clientIP)
+	}
+	if !ok {
 		return fallbackLocation, fallbackTimezone
 	}
 	timezone := location.Timezone

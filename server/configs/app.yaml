@@ -128,12 +128,17 @@ web_search:
 geo:
   # 是否启用 IP 定位（把客户端公网 IP 解析成城市，注入对话并记录登录地）
   enabled: true
-  # 定位服务端点，{ip} 会被替换；默认 ipapi.co，免费无需 Key
-  endpoint: https://ipapi.co/{ip}/json/
+  # 定位服务端点，按顺序兜底；{ip} 会被替换。都是免费源，不需要 Key。
+  # 主源限流或超时会自动切到下一个，全部失败则用 app.location 兜底。
+  endpoints:
+    - https://ipinfo.io/{ip}/json
+    - https://ipapi.co/{ip}/json/
   # 单次查询超时（秒）；超时后静默使用兜底位置
   timeout_sec: 2
-  # 结果缓存时长（小时），同一 IP 不会重复查询
+  # 成功结果缓存时长（小时），同一 IP 不会重复查询
   cache_hours: 12
+  # 失败结果缓存时长（分钟），避免对已限流的上游连续重试
+  failure_minutes: 5
 
 mcp:
   # 使用 Obscura 的 stdio MCP server；启动失败时自动回退到现有本地检索链路

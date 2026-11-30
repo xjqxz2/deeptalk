@@ -42,7 +42,9 @@ func (l Location) Label() string {
 }
 
 // cacheEntry 是定位结果的进程内缓存。
+// failure 表示这是一次失败记录：只短暂缓存，避免对限流的上游连续重试。
 type cacheEntry struct {
 	location Location
 	expires  time.Time
+	failure  bool
 }
