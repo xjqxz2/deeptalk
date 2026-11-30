@@ -212,12 +212,6 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - **坑**：速度必须用**实际拖动距离**算，不能用 `transform` 的绝对值——关闭态基线是 `-width`，用 transform 会把 280px 基数组当成速度，14px 的轻滑被误判成快速划动而误开抽屉。
 - 注意：`sidebarCollapsed` 不持久化，且 `syncViewport` 会在宽度 >1024 时强制展开——刷新后默认展开属既有行为。
 
-- 桌面端侧栏收起后是 64px 窄条；**鼠标移到窄条上临时展开完整菜单，移开自动收起**（`ChatSidebar.vue` 的 `hoverExpanded` + 180ms 离开延迟防抖）。
-- 悬停**只影响显示，不改 `app.sidebarCollapsed`**：用户的收起偏好保持，反复进出后仍是收起状态。
-- 展开时用 `position: absolute` 浮在内容之上（`.chat-shell` 是定位上下文），避免把正文挤动。
-- 移动端（`app.isMobile`）不参与悬停展开。
-- 注意：`sidebarCollapsed` 不持久化，且 `syncViewport` 会在宽度 >1024 时强制展开——刷新后默认展开属既有行为。
-
 ### 7.3 小程序 WebSocket
 
 `/api/v1/c/ws`，帧格式 `{type, ...}`：`send / stop / interject`。**`ws.send(frame)` 内部已经 `JSON.stringify`，调用方必须传对象，不能传字符串**（否则服务端解析失败直接断连）。
