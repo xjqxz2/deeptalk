@@ -90,6 +90,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .chat-shell {
+  /* 悬停展开的侧栏以绝对定位浮在内容之上，需要这里作为定位上下文 */
+  position: relative;
   display: flex;
   height: 100vh;
   height: 100svh;

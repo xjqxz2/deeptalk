@@ -51,7 +51,40 @@ const renaming = ref(false)
 /** 账号弹窗。 */
 const accountOpen = ref(false)
 
-const collapsed = computed(() => app.sidebarCollapsed && !app.isMobile)
+/**
+ * 悬停展开状态：桌面端侧栏被收起时，鼠标移到左侧窄条上临时展开完整菜单。
+ * 只影响显示，不改变用户的「收起」偏好，移开后自动收回。
+ */
+const hoverExpanded = ref(false)
+/** 离开侧栏后的延迟收起定时器；快速划入划出时用来防抖。 */
+let hoverTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 收起状态：用户偏好收起、非移动端、且当前没有悬停 */
+const collapsed = computed(() => app.sidebarCollapsed && !app.isMobile && !hoverExpanded.value)
+
+/** 鼠标进入侧栏：取消待执行的收起并展开。 */
+function onSidebarEnter(): void {
+  if (hoverTimer) {
+    clearTimeout(hoverTimer)
+    hoverTimer = null
+  }
+  if (app.sidebarCollapsed && !app.isMobile) hoverExpanded.value = true
+}
+
+/** 鼠标离开侧栏：延迟收起，避免沿边缘移动时反复闪动。 */
+function onSidebarLeave(): void {
+  if (!hoverExpanded.value) return
+  if (hoverTimer) clearTimeout(hoverTimer)
+  hoverTimer = setTimeout(() => {
+    hoverExpanded.value = false
+    hoverTimer = null
+  }, 180)
+}
+
+/** 组件卸载时清理定时器，避免在已销毁的组件上改状态。 */
+onBeforeUnmount(() => {
+  if (hoverTimer) clearTimeout(hoverTimer)
+})
 const user = computed(() => userStore.user)
 const usage = computed(() => userStore.usage)
 const currentId = computed(() => chat.current?.id ?? 0)
@@ -260,8 +293,10 @@ function conversationTime(item: Conversation): string {
 <template>
   <aside
     class="chat-sidebar"
-    :class="{ collapsed, mobile: app.isMobile, 'mobile-open': app.mobileSidebarOpen }"
+    :class="{ collapsed, mobile: app.isMobile, 'mobile-open': app.mobileSidebarOpen, 'hover-expanded': hoverExpanded }"
     aria-label="对话历史"
+    @mouseenter="onSidebarEnter"
+    @mouseleave="onSidebarLeave"
   >
     <div class="sidebar-head">
       <button v-if="collapsed" type="button" class="brand-mini" aria-label="展开侧栏" @click="app.toggleSidebar">
@@ -500,6 +535,18 @@ function conversationTime(item: Conversation): string {
 .chat-sidebar.collapsed {
   width: var(--dt-chat-sidebar-collapsed);
   flex-basis: var(--dt-chat-sidebar-collapsed);
+}
+
+/* 悬停展开：脱离 flex 流浮在内容之上，避免把正文挤动 */
+.chat-sidebar.hover-expanded {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: var(--dt-chat-sidebar);
+  flex-basis: var(--dt-chat-sidebar);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 18%);
+  z-index: 60;
 }
 
 .sidebar-head {
