@@ -71,3 +71,14 @@ type CompleteProfileRequest struct {
 func (r *CompleteProfileRequest) Bind(c *gin.Context) error {
 	return c.ShouldBindJSON(r)
 }
+
+// LocationRequest 是用户手动设置位置的请求；两个字段都为空表示清除。
+type LocationRequest struct {
+	City   string `json:"city" binding:"max=48"`   // 城市，如「宁波」
+	Region string `json:"region" binding:"max=48"` // 省份，如「浙江」
+}
+
+// Bind 绑定位置请求。
+func (r *LocationRequest) Bind(c *gin.Context) error {
+	return c.ShouldBindJSON(r)
+}

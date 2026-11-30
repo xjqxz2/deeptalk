@@ -450,6 +450,28 @@ func (s *Service) SetDisabled(ctx context.Context, userID uint, disabled bool) (
 	return u, nil
 }
 
+// SetLocation 保存用户手动指定的位置；传空串表示清除，回到 IP 定位。
+// 移动网络 IP 经常被各家库定位到不同城市，手动设置是唯一可靠的方式。
+func (s *Service) SetLocation(ctx context.Context, userID uint, city, region string) (*User, error) {
+	city = strings.TrimSpace(city)
+	region = strings.TrimSpace(region)
+	if len([]rune(city)) > 24 || len([]rune(region)) > 24 {
+		return nil, errors.New("位置名称过长")
+	}
+	if err := dalUpdateUserLocation(ctx, s.db, userID, city, region); err != nil {
+		return nil, err
+	}
+	return s.ByID(ctx, userID)
+}
+
+// LocationOf 返回用户手动设置的位置；未设置时返回空串。
+func (u *User) LocationOf() (city, region string) {
+	if u == nil {
+		return "", ""
+	}
+	return strings.TrimSpace(u.LocationCity), strings.TrimSpace(u.LocationRegion)
+}
+
 // SetRole 调整用户角色（设为 / 取消管理员）。
 // 保护规则：不能取消最后一个管理员，也不能取消自己，避免把后台锁死。
 func (s *Service) SetRole(ctx context.Context, operatorID, userID uint, role string) (*User, error) {

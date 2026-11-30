@@ -392,7 +392,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 		return nil
 	}
 
-	runtimeInfo := s.runtimeContext(ctx, in.ClientIP)
+	runtimeInfo := s.runtimeContext(ctx, userID, in.ClientIP)
 	history, historyTokens, err := s.buildHistory(ctx, conv, userMsg.ID, runtimeInfo)
 	if err != nil {
 		s.finishError(context.WithoutCancel(ctx), conv, assistant, "", "", err, emit)
@@ -1839,8 +1839,24 @@ func (s *Service) buildHistory(ctx context.Context, conv *Conversation, untilMes
 }
 
 // runtimeContext 生成每轮对话注入的当前时间与位置。
-func (s *Service) runtimeContext(ctx context.Context, clientIP string) string {
+// 位置优先级：用户手动设置 > IP 定位 > 配置兜底。
+func (s *Service) runtimeContext(ctx context.Context, userID uint, clientIP string) string {
 	location, timezone := s.lookupLocation(ctx, clientIP)
+	// 移动网络 IP 经常被各库定位到不同城市（同一 IP 可能被判成杭州/温州/绍兴），
+	// 所以 IP 定位只作为粗粒度参考，并在提示里标明，避免模型自信地说错城市。
+	approximate := location != ""
+	if city, region := s.manualLocation(ctx, userID); city != "" || region != "" {
+		approximate = false
+		parts := make([]string, 0, 2)
+		if region != "" {
+			parts = append(parts, region)
+		}
+		if city != "" {
+			parts = append(parts, city)
+		}
+		location = strings.Join(parts, " ")
+		timezone = s.cfg.Timezone
+	}
 	if strings.TrimSpace(location) == "" {
 		location = "未知"
 	}
@@ -1851,7 +1867,23 @@ func (s *Service) runtimeContext(ctx context.Context, clientIP string) string {
 	if loc, err := time.LoadLocation(timezone); err == nil {
 		now = now.In(loc)
 	}
-	return fmt.Sprintf("【环境信息】\n当前时间：%s\n当前位置：%s", now.Format("2006-01-02 15:04:05"), location)
+	locationLine := location
+	if approximate {
+		locationLine = location + "（按 IP 粗略定位，可能不精确；用户可在账号设置里手动指定）"
+	}
+	return fmt.Sprintf("【环境信息】\n当前时间：%s\n当前位置：%s", now.Format("2006-01-02 15:04:05"), locationLine)
+}
+
+// manualLocation 返回用户手动设置的位置；未设置或查询失败时返回空串。
+func (s *Service) manualLocation(ctx context.Context, userID uint) (string, string) {
+	if s.users == nil || userID == 0 {
+		return "", ""
+	}
+	u, err := s.users.ByID(ctx, userID)
+	if err != nil {
+		return "", ""
+	}
+	return u.LocationOf()
 }
 
 // lookupLocation 返回客户端所在位置与时区。

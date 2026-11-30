@@ -93,6 +93,9 @@ func IsPublicIP(raw string) net.IP {
 
 // Lookup 解析 IP 对应的位置；私网、查询失败或超时时返回兜底位置。
 // 返回值第二项表示是否命中了真实定位（而不是兜底）。
+//
+// 移动网络 IP 常被各库定位到不同城市（同一 IP 可能被标成杭州/温州/绍兴），
+// 因此这里并发查询多个源并做一致性判断：城市票数过半才采用，否则只保留省份。
 func (s *Service) Lookup(ctx context.Context, rawIP string) (Location, bool) {
 	ip := IsPublicIP(rawIP)
 	if ip == nil {
@@ -102,16 +105,65 @@ func (s *Service) Lookup(ctx context.Context, rawIP string) (Location, bool) {
 	if location, ok, cached := s.cached(key); cached {
 		return location, ok
 	}
+	results := s.queryAll(ctx, key)
+	if len(results) == 0 {
+		// 全部端点失败：短暂缓存失败，避免下一批请求继续打限流的上游
+		s.store(key, Location{}, true)
+		return s.fallback, false
+	}
+	location := consensus(results)
+	s.store(key, location, false)
+	return location, true
+}
+
+// queryAll 并发查询全部端点，收集成功的结果。
+func (s *Service) queryAll(ctx context.Context, ip string) []Location {
+	type outcome struct {
+		location Location
+		ok       bool
+	}
+	ch := make(chan outcome, len(s.endpoints))
 	for _, endpoint := range s.endpoints {
-		location, ok := s.query(ctx, endpoint, key)
-		if ok {
-			s.store(key, location, false)
-			return location, true
+		go func(endpoint string) {
+			location, ok := s.query(ctx, endpoint, ip)
+			ch <- outcome{location: location, ok: ok}
+		}(endpoint)
+	}
+	results := make([]Location, 0, len(s.endpoints))
+	for range s.endpoints {
+		if out := <-ch; out.ok {
+			results = append(results, out.location)
 		}
 	}
-	// 全部端点失败：短暂缓存失败，避免下一批请求继续打限流的上游
-	s.store(key, Location{}, true)
-	return s.fallback, false
+	return results
+}
+
+// consensus 对多个定位结果做一致性判断：
+// 城市票数过半才采信城市，否则丢掉城市只保留省份，避免给出确定的错误答案。
+func consensus(results []Location) Location {
+	if len(results) == 1 {
+		return results[0]
+	}
+	cityVotes := make(map[string]int, len(results))
+	for _, item := range results {
+		if item.City != "" {
+			cityVotes[item.City]++
+		}
+	}
+	best, bestCount := "", 0
+	for city, count := range cityVotes {
+		if count > bestCount {
+			best, bestCount = city, count
+		}
+	}
+	base := results[0]
+	if bestCount >= 2 && bestCount*2 >= len(results) {
+		base.City = best
+		return base
+	}
+	// 城市不一致：只保留省份，避免断言错误城市
+	base.City = ""
+	return base
 }
 
 // cached 读取未过期的缓存；第三项表示是否命中缓存。

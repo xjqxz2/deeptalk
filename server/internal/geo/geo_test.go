@@ -134,3 +134,31 @@ func TestFailureIsCachedBriefly(t *testing.T) {
 		t.Fatalf("upstream calls = %d, want 1 (failure cached)", calls)
 	}
 }
+
+// TestConsensusDowngradesOnDisagreement 各源城市不一致时不能瞎猜，只保留省份。
+func TestConsensusDowngradesOnDisagreement(t *testing.T) {
+	results := []Location{
+		{City: "Hangzhou", Region: "Zhejiang"},
+		{City: "Wenzhou", Region: "Zhejiang"},
+		{City: "Shaoxing", Region: "Zhejiang"},
+	}
+	got := consensus(results)
+	if got.City != "" {
+		t.Fatalf("city should be dropped when sources disagree, got %q", got.City)
+	}
+	if got.Region != "Zhejiang" {
+		t.Fatalf("region should be kept, got %q", got.Region)
+	}
+}
+
+// TestConsensusKeepsAgreedCity 多数源一致时采用该城市。
+func TestConsensusKeepsAgreedCity(t *testing.T) {
+	results := []Location{
+		{City: "Ningbo", Region: "Zhejiang"},
+		{City: "Ningbo", Region: "Zhejiang"},
+		{City: "Hangzhou", Region: "Zhejiang"},
+	}
+	if got := consensus(results); got.City != "Ningbo" {
+		t.Fatalf("city = %q, want Ningbo", got.City)
+	}
+}

@@ -101,6 +101,22 @@ func (h *AuthController) CompleteProfile(c *gin.Context) {
 	responses.OK(c, gin.H{"user": responses.NewUser(updated)})
 }
 
+// UpdateLocation 保存用户手动指定的位置（优先于 IP 定位）。
+func (h *AuthController) UpdateLocation(c *gin.Context) {
+	current := middleware.CurrentUser(c)
+	var req requests.LocationRequest
+	if err := req.Bind(c); err != nil {
+		responses.Fail(c, responses.CodeInvalidArgument, "位置不合法")
+		return
+	}
+	updated, err := h.users.SetLocation(c.Request.Context(), current.ID, req.City, req.Region)
+	if err != nil {
+		responses.Fail(c, responses.CodeInvalidArgument, err.Error())
+		return
+	}
+	responses.OK(c, gin.H{"user": responses.NewUser(updated)})
+}
+
 // wechatLoginMessage 把微信侧错误翻译成可以照着做的提示。
 func wechatLoginMessage(err error) string {
 	var apiErr *wechat.APIError
