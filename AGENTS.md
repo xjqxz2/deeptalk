@@ -180,10 +180,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 选 ip2region 而不是境外免费库的原因：实测同一批国内 IP，ipinfo 把宁波判成杭州、ipapi 直接限流；ip2region 对 `60.179.52.21` 判出「中国 浙江省 宁波市 电信」，还附带运营商字段，且完全离线。
 - **不再支持手动填写位置**（原「账号设置 → 所在位置」已删除）：位置一律由 IP 判定。
 - 用途：① 对话每轮注入「当前时间 + 当前位置」（`runtimeContext`）；② 登录写入 `last_login_city`。
-- **移动网络 IP 定位不可靠**：同一 IP 会被各家库判成杭州/温州/绍兴（实测 `183.249.68.46` 三家分别给出三个城市）。因此定位做两件事：
-  - 多源并发投票（`ipinfo.io` + `ipwho.is` + `ipapi.co`），**城市票数过半才采信，否则只保留省份**，并在注入文本里标注「按 IP 粗略定位，可能不精确」；
-  - **用户可手动指定位置**（账号设置 →「所在位置」，`PATCH /c/auth/location`，字段 `location_city` / `location_region`），手动值优先于 IP，留空则回到自动定位。
-- 配置：`app.yaml` 的 `geo.enabled / endpoints / timeout_sec / cache_hours / failure_minutes`，环境变量 `DEEPTALK_GEO_*`。
+- 移动网络 IP 仍可能被运营商登记在外地市（实测 `183.249.68.46` 的库记录就是温州），所以注入文本仍标注「按 IP 粗定位，运营商 IP 可能登记在外地市」。配置只有 `geo.enabled`，**没有 HTTP 端点、没有 `DEEPTALK_GEO_*` 覆盖项**。
 
 ### 7.2.3 会话有效期（滑动续期）
 
