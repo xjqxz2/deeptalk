@@ -370,26 +370,26 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 		titleCh = s.startTitleSummary(ctx, prov, model.ModelID, defaultTitleSeed(userMsg.Content, len(assets) > 0))
 	}
 	// 先发送 meta，前端据此挂载占位消息
-	if err := emit("meta", map[string]any{
-		"conversation_id":      conv.ID,
-		"assistant_message_id": assistant.ID,
-		"user_message_id":      userMsg.ID,
-		// 只下发前端需要的字段，避免把内部字段名与冗余字段暴露给浏览器
-		"user_message": map[string]any{
-			"id":           userMsg.ID,
-			"role":         userMsg.Role,
-			"content":      userMsg.Content,
-			"status":       userMsg.Status,
-			"created_at":   userMsg.CreatedAt,
-			"input_tokens": userMsg.InputTokens,
-			"attachments":  infosOf(assets),
-			"interjection": userMsg.Interjection,
+	// 只下发前端需要的字段，避免把内部字段名与冗余字段暴露给浏览器
+	if err := emit("meta", MetaPayload{
+		ConversationID:     conv.ID,
+		AssistantMessageID: assistant.ID,
+		UserMessageID:      userMsg.ID,
+		UserMessage: MetaUserMessage{
+			ID:           userMsg.ID,
+			Role:         userMsg.Role,
+			Content:      userMsg.Content,
+			Status:       userMsg.Status,
+			CreatedAt:    userMsg.CreatedAt,
+			InputTokens:  userMsg.InputTokens,
+			Attachments:  infosOf(assets),
+			Interjection: userMsg.Interjection,
 		},
-		"model_name":    model.DisplayName,
-		"model_id":      model.ID,
-		"title":         conv.Title,
-		"deep_thinking": effectiveThinking,
-		"web_search":    in.WebSearch,
+		ModelName:    model.DisplayName,
+		ModelID:      model.ID,
+		Title:        conv.Title,
+		DeepThinking: effectiveThinking,
+		WebSearch:    in.WebSearch,
 	}); err != nil {
 		s.saveStopped(context.WithoutCancel(ctx), assistant, "", "", time.Now())
 		return nil
@@ -424,12 +424,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 	sitesLeft := s.cfg.MaxSitesPerTurn
 	searchRounds := 0
 	emitActivity := func(status, label, detail, rawURL string) {
-		_ = emit("activity", map[string]any{
-			"status": status,
-			"label":  label,
-			"detail": detail,
-			"url":    rawURL,
-		})
+		_ = emit("activity", ActivityPayload{Status: status, Label: label, Detail: detail, URL: rawURL})
 	}
 	// 浏览器动作一次回答最多 40 步，避免在同一页面里反复点击打转
 	browserLeft := browserActionsPerTurn
@@ -475,7 +470,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 					if raw, marshalErr := json.Marshal(toolSources); marshalErr == nil {
 						_ = dalUpdateSources(context.WithoutCancel(ctx), s.db, assistant.ID, string(raw))
 					}
-					_ = emit("sources", map[string]any{"items": toolSources})
+					_ = emit("sources", SourcesPayload{Items: toolSources})
 				}
 			}
 			return out, nil
@@ -547,7 +542,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 			if raw, marshalErr := json.Marshal(uiMessages); marshalErr == nil {
 				_ = dalUpdateUI(context.WithoutCancel(ctx), s.db, assistant.ID, string(raw))
 			}
-			if err := emit("a2ui", map[string]any{"messages": batch}); err != nil {
+			if err := emit("a2ui", A2UIPayload{Messages: batch}); err != nil {
 				return "", err
 			}
 			raw, _ := json.Marshal(map[string]any{
@@ -595,16 +590,16 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 			toolID = fmt.Sprintf("toolu_%d", time.Now().UnixNano())
 		}
 		// 工具调用是「决策产物」：参数一次给全，前端原子渲染
-		if err := emit("tool_call", map[string]any{
-			"id": toolID, "name": "web_search", "kind": "search",
-			"input": map[string]any{"queries": queries, "urls": args.URLs},
+		if err := emit("tool_call", ToolCallPayload{
+			ID: toolID, Name: "web_search", Kind: "search",
+			Input: map[string]any{"queries": queries, "urls": args.URLs},
 		}); err != nil {
 			return "", err
 		}
 		defer func() {
-			_ = emit("tool_result", map[string]any{"id": toolID, "ok": true})
+			_ = emit("tool_result", ToolResultPayload{ID: toolID, OK: true})
 		}()
-		if err := emit("search", map[string]string{"status": "searching"}); err != nil {
+		if err := emit("search", SearchPayload{Status: "searching"}); err != nil {
 			return "", err
 		}
 		// 模型可以直接给出它想读的 URL；否则用 query + 指定/默认引擎搜索。
@@ -680,7 +675,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 			if raw, marshalErr := json.Marshal(toolSources); marshalErr == nil {
 				_ = dalUpdateSources(context.WithoutCancel(ctx), s.db, assistant.ID, string(raw))
 			}
-			_ = emit("sources", map[string]any{"items": toolSources})
+			_ = emit("sources", SourcesPayload{Items: toolSources})
 			return searchToolPayload(toolSources, map[string]any{"pages": pages}), nil
 		}
 		if len(queries) == 0 {
@@ -700,7 +695,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 				slog.Warn("web search tool failed", "conversation_id", assistant.ConversationID, "error", err)
 			}
 			emitActivity("found", "没有找到相关网页", "", "")
-			_ = emit("notice", map[string]string{"message": "没有检索到相关网页，已直接回答"})
+			_ = emit("notice", NoticePayload{Message: "没有检索到相关网页，已直接回答"})
 			return searchToolPayload(nil, nil), nil
 		}
 		emitActivity("found", fmt.Sprintf("已找到 %d 个来源", len(items)), "", "")
@@ -722,7 +717,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 		if raw, marshalErr := json.Marshal(toolSources); marshalErr == nil {
 			_ = dalUpdateSources(context.WithoutCancel(ctx), s.db, assistant.ID, string(raw))
 		}
-		_ = emit("sources", map[string]any{"items": toolSources})
+		_ = emit("sources", SourcesPayload{Items: toolSources})
 		return searchToolPayload(toolSources, nil), nil
 	}
 
@@ -744,7 +739,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 		if kind == "reset_reasoning" {
 			// 重试前清空已下发的思考，避免前端看到两段重复推理
 			reasoning = ""
-			return emit("reasoning_reset", map[string]string{})
+			return emit("reasoning_reset", EmptyPayload{})
 		}
 		if delta == "" {
 			return nil
@@ -757,7 +752,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 			savePartial()
 			chunks := chunkRunes(delta, 28)
 			for index, chunk := range chunks {
-				if err := emit("delta", map[string]string{"delta": chunk}); err != nil {
+				if err := emit("delta", DeltaPayload{Delta: chunk}); err != nil {
 					return err
 				}
 				if len(chunks) > 1 && index < len(chunks)-1 {
@@ -771,7 +766,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 			return nil
 		}
 		reasoning += delta
-		return emit("reasoning", map[string]string{"delta": delta})
+		return emit("reasoning", DeltaPayload{Delta: delta})
 	}
 
 	// 默认模型失败且尚未输出任何内容时，允许兜底模型重试一次
@@ -810,7 +805,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 			break
 		}
 		if idx+1 < len(candidates) {
-			_ = emit("notice", map[string]string{"message": "当前模型响应较慢，正在尝试其它可用模型…"})
+			_ = emit("notice", NoticePayload{Message: "当前模型响应较慢，正在尝试其它可用模型…"})
 			continue
 		}
 	}
@@ -894,33 +889,25 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 	if duration.Seconds() > 0 {
 		tokensPerSec = float64(outputTokens) / duration.Seconds()
 	}
-	_ = emit("usage", map[string]any{
-		"cached_tokens":    cachedTokens,
-		"cost_milli_cents": cost,
-		"input_tokens":     inputTokens,
-		"output_tokens":    outputTokens,
-		"total_tokens":     inputTokens + outputTokens,
-		"duration_ms":      int(duration.Milliseconds()),
-		"tokens_per_sec":   int(tokensPerSec + 0.5),
-		"character_count":  len([]rune(answer)),
+	_ = emit("usage", UsagePayload{
+		CachedTokens:   cachedTokens,
+		CostMilliCents: cost,
+		InputTokens:    inputTokens,
+		OutputTokens:   outputTokens,
+		TotalTokens:    inputTokens + outputTokens,
+		DurationMS:     int(duration.Milliseconds()),
+		TokensPerSec:   int(tokensPerSec + 0.5),
+		CharacterCount: len([]rune(answer)),
 	})
 	if genErr != nil {
 		// 上游偶发 5xx / 429 时，日志里必须留下原始原因，否则只能看到用户端的「暂时不可用」
 		slog.Warn("generation failed", "conversation_id", assistant.ConversationID,
 			"model", model.ModelID, "provider", model.ProviderName, "error", genErr)
-		_ = emit("error", map[string]any{"code": 3001, "message": modelErrorMessage(genErr, model.DisplayName)})
-		_ = emit("done", map[string]any{
-			"assistant_message_id": assistant.ID,
-			"status":               StatusError,
-			"title":                title,
-		})
+		_ = emit("error", ErrorPayload{Code: 3001, Message: modelErrorMessage(genErr, model.DisplayName)})
+		_ = emit("done", DonePayload{AssistantMessageID: assistant.ID, Status: StatusError, Title: title})
 		return nil
 	}
-	_ = emit("done", map[string]any{
-		"assistant_message_id": assistant.ID,
-		"status":               StatusComplete,
-		"title":                title,
-	})
+	_ = emit("done", DonePayload{AssistantMessageID: assistant.ID, Status: StatusComplete, Title: title})
 	return nil
 }
 
@@ -1033,16 +1020,14 @@ func (s *Service) runExternalTool(
 		}
 		input[key] = value
 	}
-	_ = emit("tool_call", map[string]any{
-		"id": toolID, "name": call.Name, "kind": "ssh", "input": input,
-	})
+	_ = emit("tool_call", ToolCallPayload{ID: toolID, Name: call.Name, Kind: "ssh", Input: input})
 
 	out, err := s.toolClient.CallTool(ctx, call.Name, args)
 	if err != nil {
-		_ = emit("tool_result", map[string]any{"id": toolID, "ok": false})
+		_ = emit("tool_result", ToolResultPayload{ID: toolID, OK: false})
 		return fmt.Sprintf("工具执行失败：%v", err), nil
 	}
-	_ = emit("tool_result", map[string]any{"id": toolID, "ok": true})
+	_ = emit("tool_result", ToolResultPayload{ID: toolID, OK: true})
 	return out, nil
 }
 
@@ -1071,15 +1056,13 @@ func (s *Service) runPersonalTool(ctx context.Context, call provider.ToolCall, u
 	if toolID == "mcp-" {
 		toolID = "mcp-" + call.Name
 	}
-	_ = emit("tool_call", map[string]any{
-		"id": toolID, "name": call.Name, "kind": "mcp", "input": args,
-	})
+	_ = emit("tool_call", ToolCallPayload{ID: toolID, Name: call.Name, Kind: "mcp", Input: args})
 	out, err := s.personal.CallTool(ctx, userID, call.Name, args)
 	if err != nil {
-		_ = emit("tool_result", map[string]any{"id": toolID, "ok": false})
+		_ = emit("tool_result", ToolResultPayload{ID: toolID, OK: false})
 		return fmt.Sprintf("工具执行失败：%v", err), nil
 	}
-	_ = emit("tool_result", map[string]any{"id": toolID, "ok": true})
+	_ = emit("tool_result", ToolResultPayload{ID: toolID, OK: true})
 	return out, nil
 }
 
@@ -1292,7 +1275,7 @@ func (s *Service) streamDemo(ctx context.Context, history []provider.ChatMessage
 // 检索失败不阻断回答：只提示用户，然后继续走普通模型。
 func (s *Service) retrieve(ctx context.Context, assistant *Message, query string, emit Emitter, model *provider.Model, prov *provider.Provider) []search.Result {
 	if s.search == nil || !s.search.Enabled() {
-		_ = emit("notice", map[string]string{"message": "联网搜索未启用，已直接回答"})
+		_ = emit("notice", NoticePayload{Message: "联网搜索未启用，已直接回答"})
 		return nil
 	}
 	// 先让模型判断“要不要搜、去哪搜、搜什么”，而不是由前端开关决定。
@@ -1304,7 +1287,7 @@ func (s *Service) retrieve(ctx context.Context, assistant *Message, query string
 	if searchQuery == "" {
 		searchQuery = query
 	}
-	if err := emit("search", map[string]string{"status": "searching"}); err != nil {
+	if err := emit("search", SearchPayload{Status: "searching"}); err != nil {
 		return nil
 	}
 	slog.Info("search routed", "conversation_id", assistant.ConversationID, "engines", route.Engines, "query", searchQuery)
@@ -1316,17 +1299,17 @@ func (s *Service) retrieve(ctx context.Context, assistant *Message, query string
 		return nil
 	}
 	if err != nil {
-		_ = emit("notice", map[string]string{"message": "联网搜索暂不可用，已直接回答"})
+		_ = emit("notice", NoticePayload{Message: "联网搜索暂不可用，已直接回答"})
 		return nil
 	}
 	if len(items) == 0 {
-		_ = emit("notice", map[string]string{"message": "没有检索到相关网页，已直接回答"})
+		_ = emit("notice", NoticePayload{Message: "没有检索到相关网页，已直接回答"})
 		return nil
 	}
 	if raw, marshalErr := json.Marshal(items); marshalErr == nil {
 		_ = dalUpdateSources(context.WithoutCancel(ctx), s.db, assistant.ID, string(raw))
 	}
-	_ = emit("sources", map[string]any{"items": items})
+	_ = emit("sources", SourcesPayload{Items: items})
 	return items
 }
 
@@ -1599,12 +1582,8 @@ func (s *Service) finishError(ctx context.Context, conv *Conversation, msg *Mess
 		Status:    ptr(StatusError),
 	})
 	_ = dalUpdateConversation(ctx, s.db, conv.ID, ConversationUpdate{UpdatedAt: ptr(time.Now())})
-	_ = emit("error", map[string]any{"code": 3001, "message": modelErrorMessage(err, msg.ModelName)})
-	_ = emit("done", map[string]any{
-		"assistant_message_id": msg.ID,
-		"status":               StatusError,
-		"title":                conv.Title,
-	})
+	_ = emit("error", ErrorPayload{Code: 3001, Message: modelErrorMessage(err, msg.ModelName)})
+	_ = emit("done", DonePayload{AssistantMessageID: msg.ID, Status: StatusError, Title: conv.Title})
 }
 
 // loadMessageAttachments 从用户消息的 JSON 快照恢复附件；重新生成时使用。
@@ -1823,7 +1802,10 @@ var renderUITool = provider.Tool{
  {"id":"body","component":"Text","text":"这里是说明"}
 ]}
 Text 支持 variant: h1/h2/h3/h4/h5/caption/body。Card 只能有一个 child；Column/Row/List 用 children 数组。
-Button 必须包含 child 和 action，例如 {"id":"btn","component":"Button","child":"btn_text","action":{"name":"confirm"}}。
+Button 必须包含 child 和 action。action 只能是下面两种形状之一，**不要**写 {"name":"..."}：
+- 事件：{"action":{"event":{"name":"confirm","context":{"k":"v"}}}}（点击后作为动作回传给 agent）
+- 本地函数：{"action":{"functionCall":{"@call":"openUrl","args":{"url":"https://..."}}}}（由宿主直接执行，不上报）
+完整示例：{"id":"btn","component":"Button","child":"btn_text","action":{"event":{"name":"confirm"}}}。
 可传 data_model 对象，组件属性可用 {"path":"/字段"} 绑定数据。不要输出 HTML、脚本或 Markdown 代码块。`,
 		Parameters: map[string]any{
 			"type": "object",

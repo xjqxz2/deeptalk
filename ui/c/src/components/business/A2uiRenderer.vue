@@ -20,16 +20,54 @@ interface SurfaceElement extends HTMLElement {
   surface: SurfaceModel
 }
 
+/**
+ * 归一化 Button 的 action。
+ * 早期工具描述里给的示例是 {"action":{"name":"confirm"}}，而 A2UI 规范要求
+ * {"action":{"event":{"name":...}}}；模型照着旧示例生成会被校验器拒绝。
+ * 这里把历史消息里的旧形状补成规范形状，避免老对话永远渲染失败。
+ */
+function normalizeActions(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizeActions)
+  if (!value || typeof value !== 'object') return value
+  const node = value as Record<string, unknown>
+  // 顶层数组里每个 envelope 都可能带 createSurface / updateComponents
+  for (const key of Object.keys(node)) {
+    const child = node[key]
+    if (key === 'action' && child && typeof child === 'object') {
+      const action = child as Record<string, unknown>
+      const hasEvent = action.event && typeof action.event === 'object'
+      const hasCall = action.functionCall && typeof action.functionCall === 'object'
+      // 旧形状：{name, context?} 直接挂在 action 上 → 包成 event
+      if (!hasEvent && !hasCall && typeof action.name === 'string') {
+        node[key] = { event: action }
+        continue
+      }
+    }
+    node[key] = normalizeActions(child)
+  }
+  return node
+}
+
+/** 把校验器抛出的英文技术细节收敛成一句可展示的话，细节留给控制台。 */
+function friendlyError(reason: unknown): string {
+  const detail = reason instanceof Error ? reason.message : String(reason ?? '')
+  console.warn('[a2ui] 渲染失败：', detail)
+  if (/Validation failed/i.test(detail)) {
+    return '组件格式不符合 A2UI 规范，已跳过这一块界面。可以让小橘重新生成一次。'
+  }
+  return '界面渲染失败，已跳过这一块。可以让小橘重新生成一次。'
+}
+
 /** 将新增的 A2UI envelope 交给 MessageProcessor。 */
 function processPending(): void {
   if (!processor || processed >= props.messages.length) return
-  const pending = props.messages.slice(processed)
+  const pending = normalizeActions(props.messages.slice(processed)) as typeof props.messages
   try {
     processor.processMessages(pending)
     processed = props.messages.length
     error.value = ''
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'A2UI 渲染失败'
+    error.value = friendlyError(reason)
   }
 }
 

@@ -212,6 +212,18 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - **坑**：速度必须用**实际拖动距离**算，不能用 `transform` 的绝对值——关闭态基线是 `-width`，用 transform 会把 280px 基数组当成速度，14px 的轻滑被误判成快速划动而误开抽屉。
 - 注意：`sidebarCollapsed` 不持久化，且 `syncViewport` 会在宽度 >1024 时强制展开——刷新后默认展开属既有行为。
 
+### 7.2.7 A2UI 界面（render_ui）
+
+- `render_ui` 工具描述里的 **Button action 示例必须与规范一致**：`{"action":{"event":{"name":"confirm","context":{...}}}}` 或 `{"action":{"functionCall":{"@call":"openUrl","args":{...}}}}`。**不能写 `{"action":{"name":"..."}}`**——模型会照着示例生成，被 A2UI 校验器拒绝（历史 bug：示例写错导致所有按钮界面渲染失败）。
+- 前端 `A2uiRenderer.vue` 渲染前会归一化：把旧形状 `action.name` 自动包成 `action.event`，救回已入库的历史消息。
+- 渲染失败**不要把校验器原文展示给用户**（一串英文 Zod 报错），`friendlyError` 收敛成一句人话，细节写 console。
+- 事件 envelope 必须是 `version: "v0.9.1"`、`catalogId: https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json`、`surfaceId` 唯一；**格式不对会让页面卡死**（截图/定位都超时），排查时先核对这三项。
+
+### 7.2.8 流式事件负载
+
+- SSE 每个事件的负载都是 `internal/chat/events.go` 里的**结构体**（`DeltaPayload`、`MetaPayload`、`UsagePayload` 等），不再用 `map[string]any`：字段名写错能在编译期发现，编码分配也从 6 allocs 降到 1 alloc。
+- 改任何事件的字段名都要同步前端解析，并用真机抓一次事件流确认（`json` tag 必须与前端读取的字段完全一致）。
+
 ### 7.3 小程序 WebSocket
 
 `/api/v1/c/ws`，帧格式 `{type, ...}`：`send / stop / interject`。**`ws.send(frame)` 内部已经 `JSON.stringify`，调用方必须传对象，不能传字符串**（否则服务端解析失败直接断连）。
