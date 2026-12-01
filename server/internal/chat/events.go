@@ -67,9 +67,10 @@ type ErrorPayload struct {
 
 // DonePayload 是 done 事件：本轮结束。
 type DonePayload struct {
-	AssistantMessageID uint   `json:"assistant_message_id"` // 助手消息主键
-	Status             string `json:"status"`               // complete / error / stopped
-	Title              string `json:"title"`                // 会话标题
+	AssistantMessageID uint   `json:"assistant_message_id"`  // 助手消息主键
+	Status             string `json:"status"`                // complete / error / stopped
+	Title              string `json:"title"`                 // 会话标题
+	TaskMarker         string `json:"task_marker,omitempty"` // 本轮创建的定时任务标识，前端据此即时显示徽标
 }
 
 // ActivityPayload 是 activity 事件：工具执行过程的简述，用于界面上的进度提示。

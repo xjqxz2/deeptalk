@@ -30,6 +30,22 @@ import (
 // Emitter 是 SSE 事件写出函数，由控制器实现（负责设置响应头与 flush）。
 type Emitter func(event string, payload any) error
 
+// ScheduleStore 是创建定时任务的能力，由 schedule 模块实现。
+// 定义在消费方：chat 只关心「能不能建、建完叫什么」，不关心它怎么调度。
+type ScheduleStore interface {
+	// CreateFromTool 用当前会话上下文创建任务，返回任务 ID、名称与间隔秒数。
+	CreateFromTool(ctx context.Context, userID, conversationID uint, in ScheduleToolInput) (uint, string, int, error)
+}
+
+// ScheduleToolInput 是模型创建任务时提供的参数。
+type ScheduleToolInput struct {
+	Name            string // 任务名
+	Prompt          string // 每轮执行的指令
+	IntervalSeconds int    // 执行间隔（秒），≥300
+	Condition       string // 完成条件
+	MaxRuns         int    // 最大执行次数，0 表示不限
+}
+
 // Config 是流式回答的策略参数。
 type Config struct {
 	MaxOutputTokens  int               // 单次最大输出 tokens
@@ -41,6 +57,7 @@ type Config struct {
 	IdleMinTokens    int               // 空闲压缩的最小 token 数
 	Geo              *geo.Service      // IP 定位服务
 	Personal         *personal.Service // 个人 MCP 工具与 Skill，可为空
+	Schedules        ScheduleStore     // 定时任务，可为空
 	Location         string            // IP 定位失败时的位置兜底
 	Timezone         string            // IP 定位失败时的时区兜底
 	MaxSitesPerTurn  int               // 单次回答最多打开多少个网页
@@ -92,6 +109,7 @@ type Service struct {
 	compacting  sync.Map            // conversationID -> 正在压缩，避免重复触发
 	geo         *geo.Service        // IP 定位（与账号模块共用）
 	personal    *personal.Service   // 用户自己的 MCP 工具与 Skill
+	schedules   ScheduleStore       // 定时任务
 }
 
 // NewService 创建会话服务。
@@ -125,7 +143,7 @@ func NewService(db *gorm.DB, providers *provider.Service, users *user.Service, s
 	}
 	return &Service{
 		db: db, providers: providers, users: users, search: searcher,
-		attachments: attachments, settings: settings, cfg: cfg, toolClient: cfg.ToolClient, geo: cfg.Geo, personal: cfg.Personal,
+		attachments: attachments, settings: settings, cfg: cfg, toolClient: cfg.ToolClient, geo: cfg.Geo, personal: cfg.Personal, schedules: cfg.Schedules,
 	}
 }
 
@@ -474,6 +492,9 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 				}
 			}
 			return out, nil
+		}
+		if call.Name == "schedule_task" {
+			return s.runScheduleTool(ctx, userID, call, assistant)
 		}
 		if call.Name == "memo_save" || call.Name == "memo_search" {
 			return s.runMemoTool(ctx, userID, call, assistant.ConversationID)
@@ -904,10 +925,21 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 		slog.Warn("generation failed", "conversation_id", assistant.ConversationID,
 			"model", model.ModelID, "provider", model.ProviderName, "error", genErr)
 		_ = emit("error", ErrorPayload{Code: 3001, Message: modelErrorMessage(genErr, model.DisplayName)})
-		_ = emit("done", DonePayload{AssistantMessageID: assistant.ID, Status: StatusError, Title: title})
+		_ = emit("done", DonePayload{
+			AssistantMessageID: assistant.ID, Status: StatusError, Title: title, TaskMarker: assistant.TaskMarker,
+		})
 		return nil
 	}
-	_ = emit("done", DonePayload{AssistantMessageID: assistant.ID, Status: StatusComplete, Title: title})
+	// 本轮可能创建了定时任务，把标识捎给前端，避免刷新后才看得到徽标
+	var markerRow Message
+	taskMarker := ""
+	if dalErr := s.db.WithContext(ctx).Select("id", "task_marker").
+		First(&markerRow, assistant.ID).Error; dalErr == nil {
+		taskMarker = markerRow.TaskMarker
+	}
+	_ = emit("done", DonePayload{
+		AssistantMessageID: assistant.ID, Status: StatusComplete, Title: title, TaskMarker: taskMarker,
+	})
 	return nil
 }
 
@@ -923,6 +955,13 @@ func claimSites(urls []string, remaining int) ([]string, int) {
 	return urls, remaining - len(urls)
 }
 
+// SetScheduleStore 在装配阶段回填定时任务能力。
+// 存在先后依赖：定时任务需要 chat 才能执行，而 chat 又需要它来注册工具，
+// 因此先构造 chat，再把定时任务接回来。
+func (s *Service) SetScheduleStore(store ScheduleStore) {
+	s.schedules = store
+}
+
 // availableTools 返回当前环境真正可用的工具，避免把不可用的能力描述给模型。
 func (s *Service) availableTools(ctx context.Context, userID uint) []provider.Tool {
 	tools := make([]provider.Tool, 0, 8)
@@ -935,6 +974,9 @@ func (s *Service) availableTools(ctx context.Context, userID uint) []provider.To
 	}
 	if s.cfg.Memos != nil {
 		tools = append(tools, memoSaveTool, memoSearchTool)
+	}
+	if s.schedules != nil {
+		tools = append(tools, scheduleTaskTool)
 	}
 	tools = append(tools, renderUITool)
 	// 外部 MCP 工具（SSH 运维）：schema 由 MCP server 声明，这里原样透传
@@ -1827,6 +1869,79 @@ Button 必须包含 child 和 action。action 只能是下面两种形状之一�
 			"required": []string{"components"},
 		},
 	},
+}
+
+// scheduleTaskTool 让模型在用户要求「定时/每隔多久做某事」时创建任务。
+var scheduleTaskTool = provider.Tool{
+	Type: "function",
+	Function: provider.ToolFunction{
+		Name: "schedule_task",
+		Description: `创建一个定时任务：按固定间隔重复执行一段指令，直到「完成条件」被满足。
+仅在用户明确要求定期执行、持续关注、到点提醒或反复检查时调用；一次性问题不要调用。
+规则：
+1. interval_seconds 最小 300（5 分钟），按用户说的周期换算成秒；
+2. condition 必填，写清楚「什么情况下就不用再跑了」，不允许为空；
+3. prompt 要写成独立可执行的指令，因为每次执行时没有对话上下文；
+4. 用户没提上限时 max_runs 传 0。`,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"name":             map[string]any{"type": "string", "description": "任务名，6–20 字"},
+				"prompt":           map[string]any{"type": "string", "description": "每轮执行的具体指令"},
+				"interval_seconds": map[string]any{"type": "integer", "description": "执行间隔（秒），最小 300"},
+				"condition":        map[string]any{"type": "string", "description": "完成条件：满足后自动终止"},
+				"max_runs":         map[string]any{"type": "integer", "description": "最大执行次数，0 表示不限"},
+			},
+			"required": []string{"name", "prompt", "interval_seconds", "condition"},
+		},
+	},
+}
+
+// runScheduleTool 执行一次 schedule_task 调用。
+// 创建成功后把任务信息记到助手消息上，供前端在那一轮对话里显示标识。
+func (s *Service) runScheduleTool(ctx context.Context, userID uint, call provider.ToolCall, assistant *Message) (string, error) {
+	if s.schedules == nil {
+		return "定时任务能力未启用", nil
+	}
+	var args struct {
+		Name            string `json:"name"`
+		Prompt          string `json:"prompt"`
+		IntervalSeconds int    `json:"interval_seconds"`
+		Condition       string `json:"condition"`
+		MaxRuns         int    `json:"max_runs"`
+	}
+	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil {
+		return "", fmt.Errorf("invalid schedule_task arguments: %w", err)
+	}
+	if args.IntervalSeconds < 300 {
+		return "创建失败：执行间隔不能少于 300 秒（5 分钟）", nil
+	}
+	if strings.TrimSpace(args.Condition) == "" {
+		return "创建失败：必须提供完成条件，不允许创建永久运行的任务", nil
+	}
+	_, name, interval, err := s.schedules.CreateFromTool(ctx, userID, assistant.ConversationID, ScheduleToolInput{
+		Name: args.Name, Prompt: args.Prompt, IntervalSeconds: args.IntervalSeconds,
+		Condition: args.Condition, MaxRuns: args.MaxRuns,
+	})
+	if err != nil {
+		return fmt.Sprintf("创建失败：%v", err), nil
+	}
+	// 记录到消息上，前端据此在那一轮显示「定时任务:名称 执行间隔:xxx」
+	marker := fmt.Sprintf("定时任务:%s 执行间隔:%s", name, formatInterval(interval))
+	_ = dalAppendTaskMarker(context.WithoutCancel(ctx), s.db, assistant.ID, marker)
+	return fmt.Sprintf("已创建定时任务「%s」，%s 执行一次，完成条件：%s。标识：%s", name, formatInterval(interval), args.Condition, marker), nil
+}
+
+// formatInterval 把秒数格式化成便于阅读的间隔描述。
+func formatInterval(seconds int) string {
+	switch {
+	case seconds%3600 == 0 && seconds >= 3600:
+		return fmt.Sprintf("%d 小时", seconds/3600)
+	case seconds%60 == 0:
+		return fmt.Sprintf("%d 分钟", seconds/60)
+	default:
+		return fmt.Sprintf("%d 秒", seconds)
+	}
 }
 
 // skillPrompt 把用户启用的 Skill 拼成系统提示片段。

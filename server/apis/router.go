@@ -18,6 +18,7 @@ import (
 	"deeptalk/internal/memo"
 	"deeptalk/internal/personal"
 	"deeptalk/internal/provider"
+	"deeptalk/internal/schedule"
 	"deeptalk/internal/security"
 	"deeptalk/internal/setting"
 	"deeptalk/internal/user"
@@ -50,6 +51,7 @@ type Deps struct {
 	Billing     *billing.Service    // 套餐限额与计费
 	Memos       *memo.Service       // 小橘灵感录
 	Personal    *personal.Service   // 个人 MCP 与 Skill
+	Schedules   *schedule.Service   // 定时任务
 }
 
 // NewRouter 装配全部路由、中间件与静态资源。
@@ -80,6 +82,7 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 	wsController := capi.NewWSController(deps.Chats, deps.Users, cfg.Auth)
 	memoController := capi.NewMemoController(deps.Memos)
 	personalController := capi.NewPersonalController(deps.Personal)
+	scheduleController := capi.NewScheduleController(deps.Schedules)
 	bMemoController := b.NewMemoController(deps.Memos, deps.Audits)
 	memoMCP := memo.Handler(deps.Memos)
 	attachmentController := capi.NewAttachmentController(deps.Attachments)
@@ -126,6 +129,12 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 		cGroup.POST("/personal/skills", personalController.UploadSkill)
 		cGroup.PATCH("/personal/skills/:id", personalController.UpdateSkill)
 		cGroup.DELETE("/personal/skills/:id", personalController.DeleteSkill)
+
+		// 定时任务：只能管理自己的
+		cGroup.GET("/tasks", scheduleController.List)
+		cGroup.GET("/tasks/:id", scheduleController.Get)
+		cGroup.POST("/tasks/:id/stop", scheduleController.Stop)
+		cGroup.DELETE("/tasks/:id", scheduleController.Delete)
 
 		cGroup.GET("/memos", memoController.List)
 		cGroup.POST("/memos", memoController.Create)

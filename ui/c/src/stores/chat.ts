@@ -694,10 +694,16 @@ export const useChatStore = defineStore('chat', () => {
           activeAssistant.error = (payload as { message: string }).message || '生成失败，请重试'
           break
         case 'done': {
-          const done = payload as { status: ChatMessage['status']; title?: string }
+          const done = payload as {
+            status: ChatMessage['status']
+            title?: string
+            task_marker?: string
+          }
           activeAssistant.status = done.status ?? 'complete'
           activeAssistant.searching = false
           activeAssistant.activity = undefined
+          // 本轮创建了定时任务时，立即显示标识，不必等刷新
+          if (done.task_marker) activeAssistant.task_marker = done.task_marker
           finished = true
           if (done.title) updateTitle(conversationID, done.title)
           break

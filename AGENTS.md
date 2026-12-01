@@ -223,6 +223,21 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - SSE 每个事件的负载都是 `internal/chat/events.go` 里的**结构体**（`DeltaPayload`、`MetaPayload`、`UsagePayload` 等），不再用 `map[string]any`：字段名写错能在编译期发现，编码分配也从 6 allocs 降到 1 alloc。
 - 改任何事件的字段名都要同步前端解析，并用真机抓一次事件流确认（`json` tag 必须与前端读取的字段完全一致）。
 
+### 7.2.9 定时任务（schedule）
+
+- 目录 `internal/schedule`：`tasks` / `runs` 两张表，全部按 `user_id` 隔离，越权返回 1004。
+- **必须有完成条件**：`Create` 拒绝空 `condition`，也拒绝 `interval_seconds < 300`（5 分钟）。**不允许创建无条件永久运行的任务**——那等于无限消耗额度。
+- **完成条件由模型判定**：每轮执行后调 `JudgeCondition`，只认「是/否」；解析不出来按**未完成**处理（否则一次判定抖动就会把任务误终止）。判定请求是**单条 user 消息**且以「你是任务完成判定器」开头（假上游靠这个特征区分，见测试脚本）。
+- **兜底终止**：`max_runs > 0` 时达到次数即终止（`max_runs`），避免条件永远不满足的任务无限跑。
+- **执行写在专用会话**：首次执行时 `EnsureConversation` 建一个「定时任务：<名称>」的会话，后续结果都写进去，**不污染用户创建任务时的原对话**（早期版本直接写原会话，跑几次就把对话刷屏）。
+- 调度器：`Start(ctx)` 后延迟 45 秒启动，每 30 秒扫一次到期任务，单批最多 5 条，单任务 5 分钟超时；判定失败不终止任务，下轮继续。
+- 对话标识：创建成功后把 `定时任务:<名称> 执行间隔:<xx 分钟>` 写到助手消息的 `task_marker` 字段，前端渲染成徽标；多条用「；」分隔。
+- 工具：`schedule_task`（`name/prompt/interval_seconds/condition/max_runs`），仅在 `schedules != nil` 时注册。
+- **装配顺序**：先 `chat.NewService`，再 `schedule.NewService(db, chats)` + `NewChatBridge` 回填 `chats.SetScheduleStore`，最后 `scheduleService.Start(ctx)`。chat 只依赖本模块声明的 `ScheduleStore` 接口，**不 import schedule**，否则成环。
+- 配额：免费版 3 个运行中的任务，其余套餐 20 个（终止的不占名额）。
+- 接口：`GET /c/tasks`、`GET /c/tasks/:id`（含最近 20 条 `runs`）、`POST /c/tasks/:id/stop`、`DELETE /c/tasks/:id`。**没有创建接口**：只能由模型在对话里通过 `schedule_task` 创建。
+- 前端入口：`/tasks`（「定时任务管理」），菜单在顶栏头像下拉与侧栏用户卡片各一处。
+
 ### 7.3 小程序 WebSocket
 
 `/api/v1/c/ws`，帧格式 `{type, ...}`：`send / stop / interject`。**`ws.send(frame)` 内部已经 `JSON.stringify`，调用方必须传对象，不能传字符串**（否则服务端解析失败直接断连）。
@@ -320,6 +335,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 登录失败次数用「读-改-写」累加 | 并发爆破每次读到同一个旧值，永远到不了锁定阈值 | 单条 `UPDATE ... failed_attempts + 1` 原子自增并判定锁定 |
 | 登录成功用 `Save(user)` 整行写回 | 覆盖并发累加中的 `used_tokens` | 只 `Updates` 登录相关列 |
 | 「第一个注册/首登的人当管理员」 | 删掉管理员后下一个人自动提权 | 管理员只由迁移创建或后台授予 |
+| 定时任务直接写回创建它的会话 | 每轮问答都插进原对话，几次就刷屏 | 首次执行时建「定时任务：xxx」专用会话，结果只写那里 |
+| 完成条件判定失败当成「已完成」 | 一次上游抖动就把任务永久终止 | 判定失败按未完成处理，下轮继续判 |
 
 ---
 

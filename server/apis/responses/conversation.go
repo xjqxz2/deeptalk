@@ -45,6 +45,7 @@ type MessageResponse struct {
 	Feedback     string            `json:"feedback"`       // up / down
 	Sources      []search.Result   `json:"sources"`        // 联网检索来源
 	A2UI         []json.RawMessage `json:"a2ui,omitempty"` // A2UI v0.9 界面消息
+	TaskMarker   string            `json:"task_marker"`    // 定时任务标识，如「定时任务:股价提醒 执行间隔:10 分钟」
 	Attachments  []attachment.Info `json:"attachments"`    // 图片附件
 	CreatedAt    time.Time         `json:"created_at"`     // 发送时间
 }
@@ -98,6 +99,7 @@ func NewMessage(m *chat.Message) MessageResponse {
 		Feedback:     m.Feedback,
 		Sources:      decodeSources(m.SourcesJSON),
 		A2UI:         decodeA2UI(m.UIJSON),
+		TaskMarker:   m.TaskMarker,
 		Attachments:  decodeAttachments(m.AttachmentsJSON),
 		CreatedAt:    m.CreatedAt,
 	}

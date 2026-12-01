@@ -18,6 +18,7 @@ import (
 	"deeptalk/internal/memo"
 	"deeptalk/internal/personal"
 	"deeptalk/internal/provider"
+	"deeptalk/internal/schedule"
 	"deeptalk/internal/search"
 	"deeptalk/internal/setting"
 	"deeptalk/internal/user"
@@ -105,6 +106,7 @@ func (a *App) startHTTP(ctx context.Context) error {
 	billingService := billing.NewService(a.DB)
 	memos := memo.NewService(a.DB)
 	chats := chat.NewService(a.DB, providers, users, searcher, attachments, settings, chat.Config{
+		// 定时任务需要 chat 才能执行，这里先留空，构造完后再回填
 		ToolClient:      a.SSHMCP,
 		Memos:           memos,
 		Personal:        personalService,
@@ -119,6 +121,12 @@ func (a *App) startHTTP(ctx context.Context) error {
 		Compliance:      checker,
 		Billing:         billingService,
 	})
+	// 定时任务：runner 就是 chats（执行一轮 / 判定条件）
+	scheduleService := schedule.NewService(a.DB, chats)
+	bridge := schedule.NewChatBridge(scheduleService, users)
+	chats.SetScheduleStore(bridge)
+	scheduleService.Start(ctx)
+
 	chats.StartCompactionWorker(ctx)
 
 	router := apis.NewRouter(apis.Config{
@@ -145,6 +153,7 @@ func (a *App) startHTTP(ctx context.Context) error {
 		Billing:     billingService,
 		Memos:       memos,
 		Personal:    personalService,
+		Schedules:   scheduleService,
 	}, a.Log)
 
 	listener, err := net.Listen("tcp", cfg.App.Addr)

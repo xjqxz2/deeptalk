@@ -41,6 +41,13 @@ export const appRoutes: RouteRecordRaw[] = [
         path: 'personal',
         redirect: { name: 'personal-mcp' },
       },
+      {
+        // 定时任务管理：任务由小橘在对话里创建，这里只做查看 / 停止 / 删除
+        path: 'tasks',
+        name: 'tasks',
+        component: () => import('@/pages/tasks/TasksPage.vue'),
+        meta: { title: '定时任务管理', requiresAuth: true },
+      },
     ],
   },
   {

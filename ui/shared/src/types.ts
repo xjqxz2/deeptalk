@@ -174,6 +174,11 @@ export interface ChatMessage {
   character_count?: number
   /** 生成过程中插入的一句话：服务端在当前轮结束后再处理 */
   interjection?: boolean
+  /**
+   * 定时任务标识，如「定时任务:股价提醒 执行间隔:30 分钟」，多条用中文分号「；」分隔。
+   * 只有在此轮里创建了定时任务的助手消息才有；空串表示没有，前端按此渲染小徽标。
+   */
+  task_marker?: string
 }
 
 /** 注册开关等公开配置。 */
@@ -496,4 +501,62 @@ export interface MCPServerPayload {
 export interface SkillPayload {
   name?: string
   enabled?: boolean
+}
+
+/* ---------- 定时任务 ---------- */
+
+/** 任务状态：active = 运行中（到点触发），terminated = 已终止（不再触发）。 */
+export type ScheduledTaskStatus = 'active' | 'terminated'
+
+/**
+ * 终止原因：
+ * - condition_met：完成条件命中，自动终止
+ * - max_runs：达到最大执行次数
+ * - manual：用户手动停止
+ * 运行中为空串。
+ */
+export type ScheduledTaskTerminatedReason = '' | 'condition_met' | 'max_runs' | 'manual'
+
+/**
+ * 定时任务：由小橘在对话里按用户要求创建，按固定间隔重复执行一段指令。
+ * 字段与服务端 TaskResponse 一一对应，不要改名。
+ */
+export interface ScheduledTask {
+  id: number
+  name: string
+  status: ScheduledTaskStatus
+  /** 执行间隔（秒），服务端最小 300（5 分钟） */
+  interval_seconds: number
+  /** 完成条件（自然语言，每轮结束后由模型判定） */
+  condition: string
+  /** 每轮实际执行的指令 */
+  prompt: string
+  /** 最大执行次数，0 表示不限 */
+  max_runs: number
+  /** 已执行次数 */
+  run_count: number
+  /** 下次执行时间；已终止的任务该时间不再生效 */
+  next_run_at: string
+  /** 最近执行时间，从未执行为 null */
+  last_run_at: string | null
+  /** 最近一轮的结果摘要，可能较长 */
+  last_result: string
+  /** 终止原因，运行中为空串 */
+  terminated_reason: ScheduledTaskTerminatedReason
+  /** 创建任务所在的会话 */
+  conversation_id: number
+  created_at: string
+}
+
+/** 一条定时任务执行记录（详情接口最多返回最近 20 条）。 */
+export interface ScheduledTaskRun {
+  id: number
+  /** 执行时间 */
+  ran_at: string
+  /** 本轮结果摘要 */
+  result: string
+  /** 本轮是否已满足完成条件 */
+  condition_met: boolean
+  /** 执行失败原因，空串表示正常 */
+  error: string
 }

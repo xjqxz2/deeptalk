@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -79,6 +80,7 @@ type Message struct {
 	Feedback        string    `gorm:"size:8;not null;default:''"`          // up / down / 空
 	SourcesJSON     string    `gorm:"type:text;not null;default:''"`       // 联网来源 JSON，空表示未联网
 	UIJSON          string    `gorm:"type:text;not null;default:''"`       // A2UI 消息 JSON，空表示未生成界面
+	TaskMarker      string    `gorm:"size:255;not null;default:''"`        // 定时任务标识，如「定时任务:股价提醒 执行间隔:30 分钟」
 	AttachmentsJSON string    `gorm:"type:text;not null;default:''"`       // 图片附件 JSON，空表示无附件
 	Interjection    bool      `gorm:"not null;default:false"`              // 是否是生成过程中插入的插话
 	CreatedAt       time.Time `gorm:"index"`                               // 创建时间
@@ -338,6 +340,26 @@ func dalCreateMessage(ctx context.Context, db *gorm.DB, msg *Message) error {
 // dalUpdateSources 更新消息的来源列表 JSON。
 func dalUpdateSources(ctx context.Context, db *gorm.DB, messageID uint, raw string) error {
 	return dalUpdateMessage(ctx, db, messageID, MessageUpdate{SourcesJSON: &raw})
+}
+
+// dalAppendTaskMarker 把定时任务标识写到助手消息上；已有标识时追加。
+func dalAppendTaskMarker(ctx context.Context, db *gorm.DB, messageID uint, marker string) error {
+	if strings.TrimSpace(marker) == "" {
+		return nil
+	}
+	var msg Message
+	if err := db.WithContext(ctx).Select("id", "task_marker").First(&msg, messageID).Error; err != nil {
+		return err
+	}
+	next := marker
+	if strings.TrimSpace(msg.TaskMarker) != "" {
+		next = msg.TaskMarker + "；" + marker
+	}
+	if len([]rune(next)) > 250 {
+		next = string([]rune(next)[:250])
+	}
+	return db.WithContext(ctx).Model(&Message{}).Where("id = ?", messageID).
+		Update("task_marker", next).Error
 }
 
 // dalUpdateUI 更新消息的 A2UI 结构 JSON。

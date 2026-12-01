@@ -6,6 +6,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import {
   CheckOutlined,
+  ClockCircleOutlined,
   CopyOutlined,
   DislikeOutlined,
   LikeOutlined,
@@ -51,6 +52,17 @@ const thinkingActivity = computed<SearchActivity | null>(() => {
 const html = computed(() => renderMarkdown(props.message.content, sources.value))
 /** 是否处于生成中。 */
 const streaming = computed(() => props.message.status === 'streaming')
+
+/**
+ * 定时任务标识：后端可能返回多条，用中文分号「；」分隔。
+ * 这里拆成数组逐条渲染成小徽标，避免一整串长文本把气泡撑宽。
+ */
+const taskMarkers = computed(() =>
+  (props.message.task_marker ?? '')
+    .split(/[；;]/)
+    .map((item) => item.trim())
+    .filter(Boolean),
+)
 
 /** SSH 等外部工具的工具名到中文动作的映射。 */
 const TOOL_ACTIONS: Record<string, [string, string]> = {
@@ -190,6 +202,19 @@ watch(html, () => {
         </div>
 
         <A2uiRenderer v-if="message.a2ui?.length" :messages="message.a2ui" />
+
+        <!-- 定时任务标识：小徽标，独立一行，不参与正文排版 -->
+        <div v-if="taskMarkers.length" class="task-markers">
+          <span
+            v-for="(marker, index) in taskMarkers"
+            :key="`${index}-${marker}`"
+            class="task-badge"
+            :title="marker"
+          >
+            <ClockCircleOutlined class="task-badge-icon" />
+            <span class="task-badge-text">{{ marker }}</span>
+          </span>
+        </div>
 
         <div v-if="message.content" ref="proseRef" class="dt-prose prose" v-html="html" />
         <div v-else-if="streaming" class="typing" aria-label="正在生成回答">
@@ -544,6 +569,43 @@ watch(html, () => {
 .interject-pending {
   color: var(--dt-text-muted);
   font-size: 11.5px;
+}
+
+/* ---------- 定时任务标识 ---------- */
+/* 独立一行的小徽标：高度只有一行，不改变正文的行高与缩进 */
+.task-markers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0 0 8px;
+  min-width: 0;
+}
+
+.task-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 8px;
+  border: 1px solid var(--dt-line);
+  border-radius: 999px;
+  background: var(--dt-brand-softer);
+  color: var(--dt-brand-hover);
+  font-size: 10.6px;
+  line-height: 17px;
+}
+
+.task-badge-icon {
+  flex: 0 0 auto;
+  font-size: 10px;
+}
+
+/* 标识可能很长（任务名 + 间隔），窄屏一律省略，避免撑破气泡出现横向滚动 */
+.task-badge-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tool-ssh {
