@@ -248,7 +248,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 限额：单条 ≤64KB，总量 ≤1MB（`QuotaBytes`）。**覆盖同一个键先扣掉旧值再判配额**，否则反复写同一个键会把自己写爆。
 - 键名形态固定：`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`，建议按用途加前缀（`mcp.github.cookie`、`token.jira`）。
 - AI 工具只有一个 `user_store`，用 `action` 区分 `list / get / set / delete`；`list` 只返回键名、大小、备注与用量，**不返回明文**，避免一次把全部密钥倒进上下文。
-- 用户侧接口：`GET /c/store`（键名+用量）、`GET /c/store/:key`（按需取明文，前端默认遮住）、`DELETE /c/store/:key`；**没有写入接口**——写入一律由 AI 工具完成，避免变成通用网盘。
+- 用户侧接口：`GET /c/store`（键名+用量）、`GET /c/store/entry?key=`（按需取明文，前端默认遮住）、`DELETE /c/store/entry?key=`；**没有写入接口**——写入一律由 AI 工具完成，避免变成通用网盘。
+- **键名不能放路径里**：键名允许 `/`，而 Gin 按**解码后**的 `URL.Path` 匹配路由，`a%2Fb` 会被拆成两段直接 404（实测）。因此详情与删除统一用 `?key=` 查询参数，查询串同样参与签名，安全口径不变。
 - 前端入口：`/store`（「存储管理」），显示用量条、键名、大小、备注、更新时间，可查看（默认遮罩，点「显示」展开）与删除。
 - 配额超限时 `set` 返回明确提示（已用/上限），让模型知道该先删再写。
 
@@ -349,6 +350,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 登录失败次数用「读-改-写」累加 | 并发爆破每次读到同一个旧值，永远到不了锁定阈值 | 单条 `UPDATE ... failed_attempts + 1` 原子自增并判定锁定 |
 | 登录成功用 `Save(user)` 整行写回 | 覆盖并发累加中的 `used_tokens` | 只 `Updates` 登录相关列 |
 | 「第一个注册/首登的人当管理员」 | 删掉管理员后下一个人自动提权 | 管理员只由迁移创建或后台授予 |
+| 把允许含 `/` 的键名拼进 URL 路径 | `%2F` 被 Gin 按解码后的 Path 拆段，接口直接 404 | 改用 `?key=` 查询参数（query 也参与签名） |
 | 把 `Store` 同时塞进 `chat.Config` 和 `Deps` 时只改了一处 | chat 拿到 nil 工具报「未启用」，或 router 拿到 nil 直接 panic（`Service.List(0x0)`） | 两个字面量都要有；nil 指针 panic 的栈会直接指到 `internal/store.(*Service)` |
 | 定时任务只在专用会话里跑，结果不回原对话 | 用户在原对话看不到执行痕迹，以为任务没生效 | 每轮结束 `DeliverResult` 往原会话追加一条带标识的助手消息 |
 | 完成条件判定失败当成「已完成」 | 一次上游抖动就把任务永久终止 | 判定失败按未完成处理，下轮继续判 |

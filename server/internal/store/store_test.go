@@ -218,3 +218,25 @@ func TestGetRejectsCrossUser(t *testing.T) {
 		t.Fatalf("user1 value = %q err = %v", got, err)
 	}
 }
+
+// TestSlashInKey 键名允许 `/`，服务层必须原样存取。
+// 注意：HTTP 层不能把这种键放进路径（Gin 按解码后的 Path 拆段会 404），
+// 所以详情与删除接口用 ?key= 查询参数，见 apis/c/store.go。
+func TestSlashInKey(t *testing.T) {
+	svc := newTestService(t)
+	ctx := context.Background()
+	const key = "mcp/forum/session"
+	if _, err := svc.Set(ctx, 1, key, "cookie-value", "含斜杠的键"); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	got, _, err := svc.Get(ctx, 1, key)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got != "cookie-value" {
+		t.Fatalf("value = %q", got)
+	}
+	if err := svc.Delete(ctx, 1, key); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+}

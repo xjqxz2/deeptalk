@@ -136,8 +136,10 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 		// 定时任务：只能管理自己的
 		// 用户私有存储：只能看键名与用量，写入由 AI 工具完成
 		cGroup.GET("/store", storeController.List)
-		cGroup.GET("/store/:key", storeController.Get)
-		cGroup.DELETE("/store/:key", storeController.Delete)
+		// 键名允许含 `/`，放路径里会被 Gin 按解码后的 Path 拆段导致 404，
+		// 所以统一走 query 参数（query 也参与签名，安全口径不变）。
+		cGroup.GET("/store/entry", storeController.Get)
+		cGroup.DELETE("/store/entry", storeController.Delete)
 
 		cGroup.GET("/tasks", scheduleController.List)
 		cGroup.GET("/tasks/:id", scheduleController.Get)

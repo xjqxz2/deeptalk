@@ -44,7 +44,12 @@ func (h *StoreController) List(c *gin.Context) {
 // 不做脱敏是因为用户有权查看自己的数据，脱敏反而让人无法核对内容。
 func (h *StoreController) Get(c *gin.Context) {
 	current := middleware.CurrentUser(c)
-	value, note, err := h.store.Get(c.Request.Context(), current.ID, c.Param("key"))
+	key := c.Query("key")
+	if key == "" {
+		responses.Fail(c, responses.CodeInvalidArgument, "缺少 key 参数")
+		return
+	}
+	value, note, err := h.store.Get(c.Request.Context(), current.ID, key)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			responses.Fail(c, responses.CodeNotFound, "该项不存在")
@@ -54,13 +59,18 @@ func (h *StoreController) Get(c *gin.Context) {
 		responses.Fail(c, responses.CodeInternal, "读取失败")
 		return
 	}
-	responses.OK(c, gin.H{"key": c.Param("key"), "value": value, "note": note})
+	responses.OK(c, gin.H{"key": key, "value": value, "note": note})
 }
 
 // Delete 删除一条记录。
 func (h *StoreController) Delete(c *gin.Context) {
 	current := middleware.CurrentUser(c)
-	if err := h.store.Delete(c.Request.Context(), current.ID, c.Param("key")); err != nil {
+	key := c.Query("key")
+	if key == "" {
+		responses.Fail(c, responses.CodeInvalidArgument, "缺少 key 参数")
+		return
+	}
+	if err := h.store.Delete(c.Request.Context(), current.ID, key); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			responses.Fail(c, responses.CodeNotFound, "该项不存在")
 			return
