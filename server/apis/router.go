@@ -113,7 +113,6 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 		cGroup.POST("/auth/wechat/bind", authController.BindWeChat)
 		cGroup.POST("/auth/profile/complete", authController.CompleteProfile)
 		cGroup.PATCH("/auth/profile", authController.UpdateProfile)
-		cGroup.PATCH("/auth/location", authController.UpdateLocation)
 		cGroup.GET("/usage", authController.Usage)
 		cGroup.GET("/models", authController.Models)
 		// 个人 MCP 与 Skill：只能管理自己的记录

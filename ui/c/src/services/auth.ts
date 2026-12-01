@@ -1,5 +1,5 @@
 /** C 端账号接口：注册、登录、会话与用量。 */
-import { get, patch, post, put } from '@deeptalk/shared'
+import { get, post, put } from '@deeptalk/shared'
 import type { AuthConfig, UsageInfo, User } from '@deeptalk/shared'
 
 /** 注册开关等公开配置，不需要登录。 */
@@ -42,11 +42,6 @@ export function fetchMe(): Promise<{ user: User }> {
 /** 修改密码；成功后全部会话失效。 */
 export function changePassword(oldPassword: string, newPassword: string): Promise<null> {
   return put<null>('/c/auth/password', { old_password: oldPassword, new_password: newPassword })
-}
-
-/** 保存手动位置；传空串表示清除，回到 IP 定位。 */
-export function updateLocation(city: string, region: string): Promise<{ user: User }> {
-  return patch<{ user: User }>('/c/auth/location', { city, region })
 }
 
 /** 本月用量。 */

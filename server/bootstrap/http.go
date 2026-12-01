@@ -36,14 +36,7 @@ func (a *App) startHTTP(ctx context.Context) error {
 	settings := setting.NewService(a.DB)
 	audits := audit.NewService(a.DB)
 	// IP 定位：对话注入与登录城市共用同一个实例（带缓存，避免重复查询）
-	geoService := geo.NewService(geo.Options{
-		Endpoints:  cfg.Geo.Endpoints,
-		Endpoint:   cfg.Geo.Endpoint,
-		Timeout:    time.Duration(cfg.Geo.TimeoutSec) * time.Second,
-		TTL:        time.Duration(cfg.Geo.CacheHours) * time.Hour,
-		FailureTTL: time.Duration(cfg.Geo.FailureMinutes) * time.Minute,
-		Fallback:   geo.Location{},
-	})
+	geoService := geo.NewService(geo.Options{Fallback: geo.Location{}})
 	if !cfg.Geo.Enabled {
 		geoService = nil
 	}

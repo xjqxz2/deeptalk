@@ -23,8 +23,6 @@ type UserResponse struct {
 	LastLoginIP       string     `json:"last_login_ip"`      // 最近登录 IP
 	AvatarText        string     `json:"avatar_text"`        // 头像文字
 	AvatarURL         string     `json:"avatar_url"`         // 头像地址（小程序上传）
-	LocationCity      string     `json:"location_city"`      // 用户手动设置的城市
-	LocationRegion    string     `json:"location_region"`    // 用户手动设置的省份
 	DisplayName       string     `json:"display_name"`       // 展示名：昵称优先，否则邮箱
 	EmailPlaceholder  bool       `json:"email_placeholder"`  // 邮箱是否为系统占位（待补全）
 	ConversationCount int64      `json:"conversation_count"` // 会话数（后台列表）
@@ -64,8 +62,6 @@ func NewUser(u *user.User) UserResponse {
 		LastLoginIP:      u.LastLoginIP,
 		AvatarText:       avatar(displayName(u)),
 		AvatarURL:        u.AvatarURL,
-		LocationCity:     u.LocationCity,
-		LocationRegion:   u.LocationRegion,
 		DisplayName:      displayName(u),
 		EmailPlaceholder: u.IsPlaceholderEmail(),
 	}

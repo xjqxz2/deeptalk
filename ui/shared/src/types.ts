@@ -32,10 +32,6 @@ export interface User {
   avatar_text: string
   /** 头像地址（小程序上传后） */
   avatar_url?: string
-  /** 手动设置的所在城市；为空表示按 IP 自动定位 */
-  location_city?: string
-  /** 手动设置的省份 */
-  location_region?: string
   /** 展示名：昵称优先，否则邮箱 */
   display_name?: string
   /** 邮箱是系统占位，尚未由用户补全 */

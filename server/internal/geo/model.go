@@ -10,6 +10,7 @@ type Location struct {
 	Region   string // 省/州，如「浙江」
 	Country  string // 国家，如「中国」
 	Timezone string // IANA 时区，如 Asia/Shanghai
+	ISP      string // 运营商，如 移动 / 电信 / 联通
 }
 
 // Display 返回给用户看的字符串，例如「中国 浙江 杭州」。
@@ -28,6 +29,11 @@ func (l Location) Display() string {
 		out += " " + part
 	}
 	return out
+}
+
+// Province 返回去掉「省/市/自治区」后缀的省级名称，便于调用方展示。
+func (l Location) Province() string {
+	return l.Region
 }
 
 // Label 返回简短的地区名，优先城市，其次省份。

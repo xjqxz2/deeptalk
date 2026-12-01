@@ -57,8 +57,6 @@ type User struct {
 	WeChatOpenID     *string    `gorm:"column:wechat_open_id;size:64;uniqueIndex"`       // 小程序 openid，用于内容安全
 	EmailPlaceholder bool       `gorm:"column:email_placeholder;not null;default:false"` // 邮箱是系统占位，尚未由用户补全
 	AvatarURL        string     `gorm:"column:avatar_url;size:512;not null;default:''"`  // 头像地址
-	LocationCity     string     `gorm:"size:64;not null;default:''"`                     // 用户手动设置的城市（优先于 IP 定位）
-	LocationRegion   string     `gorm:"size:64;not null;default:''"`                     // 用户手动设置的省份
 	CreatedAt        time.Time  `gorm:"index"`                                           // 注册时间
 	UpdatedAt        time.Time  // 更新时间
 }
@@ -286,14 +284,6 @@ func dalSelectWeChatOpenID(ctx context.Context, db *gorm.DB, userID uint) (*stri
 		return nil, err
 	}
 	return row.WeChatOpenID, nil
-}
-
-// dalUpdateUserLocation 保存用户手动设置的位置。
-func dalUpdateUserLocation(ctx context.Context, db *gorm.DB, userID uint, city, region string) error {
-	return db.WithContext(ctx).Model(&User{}).Where("id = ?", userID).Updates(map[string]any{
-		"location_city":   city,
-		"location_region": region,
-	}).Error
 }
 
 // dalCountAdmins 统计管理员数量（判断是否为最后一个管理员）。

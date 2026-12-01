@@ -3,9 +3,9 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
-import { EnvironmentOutlined, LockOutlined, LogoutOutlined } from '@ant-design/icons-vue'
+import { LockOutlined, LogoutOutlined } from '@ant-design/icons-vue'
 import { ApiError, ROLE_LABELS, planLabel } from '@deeptalk/shared'
-import { changePassword, updateLocation } from '@/services/auth'
+import { changePassword } from '@/services/auth'
 import { useUserStore } from '@/stores/user'
 import { useChatStore } from '@/stores/chat'
 
@@ -17,9 +17,6 @@ const chatStore = useChatStore()
 const router = useRouter()
 
 const form = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' })
-/** 手动位置：IP 定位在移动网络下经常不准，允许用户自己指定。 */
-const locationForm = reactive({ city: '', region: '' })
-const savingLocation = ref(false)
 const submitting = ref(false)
 const error = ref('')
 
@@ -31,10 +28,6 @@ function close(): void {
 }
 
 watch(open, (value) => {
-  if (value && user.value) {
-    locationForm.city = user.value.location_city ?? ''
-    locationForm.region = user.value.location_region ?? ''
-  }
   if (!value) {
     form.oldPassword = ''
     form.newPassword = ''
@@ -42,20 +35,6 @@ watch(open, (value) => {
     error.value = ''
   }
 })
-
-/** 保存手动位置；清空后回到按 IP 自动定位。 */
-async function saveLocation(): Promise<void> {
-  savingLocation.value = true
-  try {
-    const data = await updateLocation(locationForm.city.trim(), locationForm.region.trim())
-    userStore.$patch({ user: data.user })
-    message.success(locationForm.city || locationForm.region ? '位置已更新' : '已恢复自动定位')
-  } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '保存失败')
-  } finally {
-    savingLocation.value = false
-  }
-}
 
 /** 提交改密；成功后服务端撤销全部会话，需要重新登录。 */
 async function submit(): Promise<void> {
@@ -126,29 +105,6 @@ async function logout(): Promise<void> {
           <span class="info-value">{{ user.created_at.slice(0, 10) }}</span>
         </div>
       </div>
-
-      <div class="section-title">
-        <EnvironmentOutlined />
-        所在位置
-      </div>
-      <p class="section-hint">
-        网络定位在移动网络下常常不准；填上你所在的城市，小橘就会按这里的时间与地点回答。留空则按 IP 自动判断。
-      </p>
-      <a-form layout="vertical" @submit.prevent="saveLocation">
-        <a-row :gutter="12">
-          <a-col :span="12">
-            <a-form-item label="省份">
-              <a-input v-model:value="locationForm.region" placeholder="如：浙江" allow-clear />
-            </a-form-item>
-          </a-col>
-          <a-col :span="12">
-            <a-form-item label="城市">
-              <a-input v-model:value="locationForm.city" placeholder="如：宁波" allow-clear />
-            </a-form-item>
-          </a-col>
-        </a-row>
-        <a-button type="primary" block html-type="submit" :loading="savingLocation">保存位置</a-button>
-      </a-form>
 
       <div class="section-title">
         <LockOutlined />

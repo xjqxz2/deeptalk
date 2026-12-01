@@ -176,7 +176,9 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 客户端 IP 必须经过 Nginx 透传：`proxy_set_header X-Real-IP $remote_addr;` 与 `X-Forwarded-For $proxy_add_x_forwarded_for;`。
 - Gin 只信任本机与私有网段代理（`SetTrustedProxies` 白名单），因此 `c.ClientIP()` 取到的是真实公网 IP，而外网直连伪造的头会被忽略。**不要改回 `SetTrustedProxies(nil)`**，那样所有 IP 都会变成 Docker 网关。
 - 统一入口 `middleware.ClientIP(c)`，控制器不要自己读头。
-- 定位实现在 `internal/geo`：端点可配（默认 `ipapi.co`）、2s 超时、12 小时缓存、私网/失败走兜底（`app.location` / `app.timezone`）。
+- 定位实现在 `internal/geo`：**内嵌 ip2region 离线库**（`ip2region_v4.xdb`，约 11MB，`go:embed`），内存模式查询微秒级；**不再调用任何 HTTP 定位接口**（ipinfo 对中国移动 IP 判错、ipapi 会限流）。私网/查询失败走兜底（`app.location` / `app.timezone`）。
+- 选 ip2region 而不是境外免费库的原因：实测同一批国内 IP，ipinfo 把宁波判成杭州、ipapi 直接限流；ip2region 对 `60.179.52.21` 判出「中国 浙江省 宁波市 电信」，还附带运营商字段，且完全离线。
+- **不再支持手动填写位置**（原「账号设置 → 所在位置」已删除）：位置一律由 IP 判定。
 - 用途：① 对话每轮注入「当前时间 + 当前位置」（`runtimeContext`）；② 登录写入 `last_login_city`。
 - **移动网络 IP 定位不可靠**：同一 IP 会被各家库判成杭州/温州/绍兴（实测 `183.249.68.46` 三家分别给出三个城市）。因此定位做两件事：
   - 多源并发投票（`ipinfo.io` + `ipwho.is` + `ipapi.co`），**城市票数过半才采信，否则只保留省份**，并在注入文本里标注「按 IP 粗略定位，可能不精确」；
