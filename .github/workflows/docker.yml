@@ -119,6 +119,11 @@ jobs:
             COMMIT=${{ github.sha }}
             BUILD_TIME=${{ github.event.head_commit.timestamp }}
             OBSCURA_VERSION=0.2.7
+          # 关闭 provenance/SBOM：默认会附加 attestation，产物变成多份 OCI manifest，
+          # 国内 registry 镜像源（如 ghcr.nju.edu.cn）不转发 OCI Accept 头，拉取时
+          # 报 MANIFEST_UNKNOWN 并无限重试。输出标准 Docker v2 镜像即可。
+          provenance: false
+          sbom: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
