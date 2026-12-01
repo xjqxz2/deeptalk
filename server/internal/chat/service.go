@@ -22,6 +22,7 @@ import (
 	"deeptalk/internal/provider"
 	"deeptalk/internal/search"
 	"deeptalk/internal/setting"
+	"deeptalk/internal/store"
 	"deeptalk/internal/user"
 
 	"gorm.io/gorm"
@@ -58,6 +59,7 @@ type Config struct {
 	Geo              *geo.Service      // IP 定位服务
 	Personal         *personal.Service // 个人 MCP 工具与 Skill，可为空
 	Schedules        ScheduleStore     // 定时任务，可为空
+	Store            *store.Service    // 用户私有存储（1MB），可为空
 	Location         string            // IP 定位失败时的位置兜底
 	Timezone         string            // IP 定位失败时的时区兜底
 	MaxSitesPerTurn  int               // 单次回答最多打开多少个网页
@@ -110,6 +112,7 @@ type Service struct {
 	geo         *geo.Service        // IP 定位（与账号模块共用）
 	personal    *personal.Service   // 用户自己的 MCP 工具与 Skill
 	schedules   ScheduleStore       // 定时任务
+	store       *store.Service      // 用户私有存储
 }
 
 // NewService 创建会话服务。
@@ -143,7 +146,7 @@ func NewService(db *gorm.DB, providers *provider.Service, users *user.Service, s
 	}
 	return &Service{
 		db: db, providers: providers, users: users, search: searcher,
-		attachments: attachments, settings: settings, cfg: cfg, toolClient: cfg.ToolClient, geo: cfg.Geo, personal: cfg.Personal, schedules: cfg.Schedules,
+		attachments: attachments, settings: settings, cfg: cfg, toolClient: cfg.ToolClient, geo: cfg.Geo, personal: cfg.Personal, schedules: cfg.Schedules, store: cfg.Store,
 	}
 }
 
@@ -492,6 +495,9 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 				}
 			}
 			return out, nil
+		}
+		if call.Name == "user_store" {
+			return s.runStoreTool(ctx, userID, call)
 		}
 		if call.Name == "schedule_task" {
 			return s.runScheduleTool(ctx, userID, call, assistant)
@@ -977,6 +983,9 @@ func (s *Service) availableTools(ctx context.Context, userID uint) []provider.To
 	}
 	if s.schedules != nil {
 		tools = append(tools, scheduleTaskTool)
+	}
+	if s.store != nil {
+		tools = append(tools, storeTool)
 	}
 	tools = append(tools, renderUITool)
 	// 外部 MCP 工具（SSH 运维）：schema 由 MCP server 声明，这里原样透传

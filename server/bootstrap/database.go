@@ -21,6 +21,7 @@ import (
 	"deeptalk/internal/provider"
 	"deeptalk/internal/schedule"
 	"deeptalk/internal/setting"
+	"deeptalk/internal/store"
 	"deeptalk/internal/user"
 
 	"github.com/glebarez/sqlite"
@@ -83,6 +84,7 @@ func (a *App) startDatabase(ctx context.Context) error {
 		{"memo", memo.Migrate},
 		{"personal", personal.Migrate},
 		{"schedule", schedule.Migrate},
+		{"store", store.Migrate},
 	}
 	for _, migration := range migrations {
 		if err := migration.fn(db); err != nil {

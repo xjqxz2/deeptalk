@@ -1,0 +1,55 @@
+package c
+
+import (
+	"errors"
+
+	"deeptalk/apis/middleware"
+	"deeptalk/apis/responses"
+	"deeptalk/internal/store"
+
+	"github.com/gin-gonic/gin"
+)
+
+// StoreController 让用户查看与清理自己的私有存储。
+// 写入只通过 AI 工具完成，这里不提供创建接口，避免变成通用网盘。
+type StoreController struct {
+	store *store.Service
+}
+
+// NewStoreController 创建控制器。
+func NewStoreController(userStore *store.Service) *StoreController {
+	return &StoreController{store: userStore}
+}
+
+// List 返回键名、用量与总量配额；不返回明文值。
+func (h *StoreController) List(c *gin.Context) {
+	current := middleware.CurrentUser(c)
+	items, err := h.store.List(c.Request.Context(), current.ID, c.Query("prefix"))
+	if err != nil {
+		_ = c.Error(err)
+		responses.Fail(c, responses.CodeInternal, "读取存储失败")
+		return
+	}
+	usage, err := h.store.Usage(c.Request.Context(), current.ID)
+	if err != nil {
+		_ = c.Error(err)
+		responses.Fail(c, responses.CodeInternal, "读取用量失败")
+		return
+	}
+	responses.OK(c, gin.H{"items": items, "usage": usage})
+}
+
+// Delete 删除一条记录。
+func (h *StoreController) Delete(c *gin.Context) {
+	current := middleware.CurrentUser(c)
+	if err := h.store.Delete(c.Request.Context(), current.ID, c.Param("key")); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			responses.Fail(c, responses.CodeNotFound, "该项不存在")
+			return
+		}
+		_ = c.Error(err)
+		responses.Fail(c, responses.CodeInternal, "删除失败")
+		return
+	}
+	responses.OK(c, nil)
+}

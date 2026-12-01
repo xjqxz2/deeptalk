@@ -21,6 +21,7 @@ import (
 	"deeptalk/internal/schedule"
 	"deeptalk/internal/search"
 	"deeptalk/internal/setting"
+	"deeptalk/internal/store"
 	"deeptalk/internal/user"
 )
 
@@ -105,11 +106,14 @@ func (a *App) startHTTP(ctx context.Context) error {
 
 	billingService := billing.NewService(a.DB)
 	memos := memo.NewService(a.DB)
+	userStore := store.NewService(a.DB, cfg.Security.Secret)
+
 	chats := chat.NewService(a.DB, providers, users, searcher, attachments, settings, chat.Config{
 		// 定时任务需要 chat 才能执行，这里先留空，构造完后再回填
 		ToolClient:      a.SSHMCP,
 		Memos:           memos,
 		Personal:        personalService,
+		Store:           userStore,
 		ReasoningEffort: cfg.Upstream.ReasoningEffort,
 		CompactRatio:    cfg.Context.CompactRatio,
 		KeepRatio:       cfg.Context.KeepRatio,
@@ -154,6 +158,7 @@ func (a *App) startHTTP(ctx context.Context) error {
 		Memos:       memos,
 		Personal:    personalService,
 		Schedules:   scheduleService,
+		Store:       userStore,
 	}, a.Log)
 
 	listener, err := net.Listen("tcp", cfg.App.Addr)

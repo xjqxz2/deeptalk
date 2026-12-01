@@ -21,6 +21,7 @@ import (
 	"deeptalk/internal/schedule"
 	"deeptalk/internal/security"
 	"deeptalk/internal/setting"
+	"deeptalk/internal/store"
 	"deeptalk/internal/user"
 	"deeptalk/internal/wechat"
 	"deeptalk/web"
@@ -52,6 +53,7 @@ type Deps struct {
 	Memos       *memo.Service       // 小橘灵感录
 	Personal    *personal.Service   // 个人 MCP 与 Skill
 	Schedules   *schedule.Service   // 定时任务
+	Store       *store.Service      // 用户私有存储
 }
 
 // NewRouter 装配全部路由、中间件与静态资源。
@@ -83,6 +85,7 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 	memoController := capi.NewMemoController(deps.Memos)
 	personalController := capi.NewPersonalController(deps.Personal)
 	scheduleController := capi.NewScheduleController(deps.Schedules)
+	storeController := capi.NewStoreController(deps.Store)
 	bMemoController := b.NewMemoController(deps.Memos, deps.Audits)
 	memoMCP := memo.Handler(deps.Memos)
 	attachmentController := capi.NewAttachmentController(deps.Attachments)
@@ -131,6 +134,10 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 		cGroup.DELETE("/personal/skills/:id", personalController.DeleteSkill)
 
 		// 定时任务：只能管理自己的
+		// 用户私有存储：只能看键名与用量，写入由 AI 工具完成
+		cGroup.GET("/store", storeController.List)
+		cGroup.DELETE("/store/:key", storeController.Delete)
+
 		cGroup.GET("/tasks", scheduleController.List)
 		cGroup.GET("/tasks/:id", scheduleController.Get)
 		cGroup.POST("/tasks/:id/stop", scheduleController.Stop)

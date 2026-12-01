@@ -238,6 +238,16 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 接口：`GET /c/tasks`、`GET /c/tasks/:id`（含最近 20 条 `runs`）、`POST /c/tasks/:id/stop`、`DELETE /c/tasks/:id`。**没有创建接口**：只能由模型在对话里通过 `schedule_task` 创建。
 - 前端入口：`/tasks`（「定时任务管理」），菜单在顶栏头像下拉与侧栏用户卡片各一处。
 
+### 7.2.10 用户私有存储（user_store）
+
+- 目录 `internal/store`，表 `entries`：每个用户一块 **1MB** 空间，用于保存 MCP 的 Cookie / Token、API Key、跨对话需要记住的小段数据。
+- **值加密存储**：复用 `provider.EncryptAPIKey/DecryptAPIKey`（AES-GCM，密钥来自 `DEEPTALK_SECRET`）。库里是密文，`size` 记明文字节数用于配额统计。**不要改成明文**——这里放的全是凭据。
+- 限额：单条 ≤64KB，总量 ≤1MB（`QuotaBytes`）。**覆盖同一个键先扣掉旧值再判配额**，否则反复写同一个键会把自己写爆。
+- 键名形态固定：`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`，建议按用途加前缀（`mcp.github.cookie`、`token.jira`）。
+- AI 工具只有一个 `user_store`，用 `action` 区分 `list / get / set / delete`；`list` 只返回键名、大小、备注与用量，**不返回明文**，避免一次把全部密钥倒进上下文。
+- 用户侧接口只有 `GET /c/store`（键名+用量）与 `DELETE /c/store/:key`；**没有写入接口**——写入一律由 AI 工具完成，避免变成通用网盘。
+- 配额超限时 `set` 返回明确提示（已用/上限），让模型知道该先删再写。
+
 ### 7.3 小程序 WebSocket
 
 `/api/v1/c/ws`，帧格式 `{type, ...}`：`send / stop / interject`。**`ws.send(frame)` 内部已经 `JSON.stringify`，调用方必须传对象，不能传字符串**（否则服务端解析失败直接断连）。
@@ -335,6 +345,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 登录失败次数用「读-改-写」累加 | 并发爆破每次读到同一个旧值，永远到不了锁定阈值 | 单条 `UPDATE ... failed_attempts + 1` 原子自增并判定锁定 |
 | 登录成功用 `Save(user)` 整行写回 | 覆盖并发累加中的 `used_tokens` | 只 `Updates` 登录相关列 |
 | 「第一个注册/首登的人当管理员」 | 删掉管理员后下一个人自动提权 | 管理员只由迁移创建或后台授予 |
+| 把 `Store` 同时塞进 `chat.Config` 和 `Deps` 时只改了一处 | chat 拿到 nil 工具报「未启用」，或 router 拿到 nil 直接 panic（`Service.List(0x0)`） | 两个字面量都要有；nil 指针 panic 的栈会直接指到 `internal/store.(*Service)` |
 | 定时任务直接写回创建它的会话 | 每轮问答都插进原对话，几次就刷屏 | 首次执行时建「定时任务：xxx」专用会话，结果只写那里 |
 | 完成条件判定失败当成「已完成」 | 一次上游抖动就把任务永久终止 | 判定失败按未完成处理，下轮继续判 |
 
