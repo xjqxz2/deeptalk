@@ -88,6 +88,33 @@ func (h *ChatController) Get(c *gin.Context) {
 }
 
 // Rename 重命名会话。
+// Messages 增量拉取会话消息：带 after_id 时只返回更大的 ID。
+// 前端在会话页定时轮询，用于「定时任务跑完后对话里自动出现新消息」。
+func (h *ChatController) Messages(c *gin.Context) {
+	current := middleware.CurrentUser(c)
+	id, err := h.chats.ResolveRef(c.Request.Context(), current.ID, c.Param("id"))
+	if err != nil {
+		responses.FromError(c, err)
+		return
+	}
+	afterID := uint(0)
+	if raw := c.Query("after_id"); raw != "" {
+		if parsed, parseErr := strconv.ParseUint(raw, 10, 64); parseErr == nil {
+			afterID = uint(parsed)
+		}
+	}
+	_, messages, err := h.chats.MessagesAfter(c.Request.Context(), current.ID, id, afterID)
+	if err != nil {
+		responses.FromError(c, err)
+		return
+	}
+	out := make([]responses.MessageResponse, 0, len(messages))
+	for i := range messages {
+		out = append(out, responses.NewMessage(&messages[i]))
+	}
+	responses.OK(c, gin.H{"messages": out})
+}
+
 func (h *ChatController) Rename(c *gin.Context) {
 	current := middleware.CurrentUser(c)
 	id, err := h.chats.ResolveRef(c.Request.Context(), current.ID, c.Param("id"))

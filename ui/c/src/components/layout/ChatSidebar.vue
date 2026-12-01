@@ -9,6 +9,7 @@ import { message, Modal } from 'ant-design-vue'
 import {
   ApiOutlined,
   ClockCircleOutlined,
+  DatabaseOutlined,
   FileZipOutlined,
   DeleteOutlined,
   EditOutlined,
@@ -365,11 +366,12 @@ function onUserMenu(info: { key: string }): void {
   if (info.key === 'personal-mcp') void openPage('personal-mcp')
   if (info.key === 'personal-skills') void openPage('personal-skills')
   if (info.key === 'tasks') void openPage('tasks')
+  if (info.key === 'store') void openPage('store')
   if (info.key === 'logout') void logout()
 }
 
-/** 打开 MCP 管理、Skill 管理或定时任务管理页；移动端先收起抽屉，避免遮挡新页面。 */
-async function openPage(name: 'personal-mcp' | 'personal-skills' | 'tasks'): Promise<void> {
+/** 打开 MCP 管理、Skill 管理、定时任务管理或存储管理页；移动端先收起抽屉，避免遮挡新页面。 */
+async function openPage(name: 'personal-mcp' | 'personal-skills' | 'tasks' | 'store'): Promise<void> {
   app.closeMobileSidebar()
   await router.push({ name })
 }
@@ -578,6 +580,10 @@ function conversationTime(item: Conversation): string {
               <a-menu-item key="tasks">
                 <ClockCircleOutlined />
                 定时任务管理
+              </a-menu-item>
+              <a-menu-item key="store">
+                <DatabaseOutlined />
+                存储管理
               </a-menu-item>
               <a-menu-item key="logout">
                 <LogoutOutlined />

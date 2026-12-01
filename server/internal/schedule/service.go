@@ -37,6 +37,9 @@ type Runner interface {
 	EnsureConversation(ctx context.Context, userID uint, title string) (uint, error)
 	// RunTask 在指定会话里执行一段指令，返回本轮的输出文本。
 	RunTask(ctx context.Context, userID, conversationID uint, prompt string) (string, error)
+	// DeliverResult 把一轮结果作为一条助手消息追加到用户当初创建任务的那个会话，
+	// 让对话里能立刻看到任务产出，而不是只躺在任务页里。
+	DeliverResult(ctx context.Context, userID, conversationID uint, taskName, result string, met bool, reason string) error
 	// JudgeCondition 让模型判断完成条件是否已满足。返回 true 表示任务可以终止。
 	JudgeCondition(ctx context.Context, userID uint, condition, result string) (bool, error)
 }
@@ -116,6 +119,15 @@ func (s *Service) Create(ctx context.Context, u *user.User, in CreateInput) (*Ta
 // List 返回用户的全部任务。
 func (s *Service) List(ctx context.Context, userID uint) ([]Task, error) {
 	return dalListTasks(ctx, s.db, userID)
+}
+
+// TasksOfConversation 返回某个会话里创建的任务。
+func (s *Service) TasksOfConversation(ctx context.Context, userID, conversationID uint) ([]Task, error) {
+	var items []Task
+	err := s.db.WithContext(ctx).
+		Where("user_id = ? AND conversation_id = ?", userID, conversationID).
+		Order("id DESC").Limit(10).Find(&items).Error
+	return items, err
 }
 
 // Get 返回单条任务。
@@ -237,6 +249,11 @@ func (s *Service) runOne(ctx context.Context, task *Task) {
 		met = false
 	}
 
+	// 结果投递回创建任务的那个会话，用户在原对话里就能看到这次执行
+	if task.ConversationID > 0 {
+		_ = s.runner.DeliverResult(ctx, task.UserID, task.ConversationID, task.Name, result, met, reasonOf(met, task))
+	}
+
 	run := &Run{TaskID: task.ID, UserID: task.UserID, RanAt: now, Result: result, ConditionMet: met}
 	_ = dalCreateRun(ctx, s.db, run)
 
@@ -246,15 +263,23 @@ func (s *Service) runOne(ctx context.Context, task *Task) {
 		NextRunAt: now.Add(time.Duration(task.IntervalSeconds) * time.Second),
 		Status:    StatusActive,
 	}
-	if met {
+	// 兜底：达到最大次数也终止，避免条件永远不满足的任务无限跑
+	if reason := reasonOf(met, task); reason != "" {
 		update.Status = StatusTerminated
-		update.TerminatedReason = ReasonConditionMet
-	} else if task.MaxRuns > 0 && task.RunCount+1 >= task.MaxRuns {
-		// 兜底：达到最大次数也终止，避免条件永远不满足的任务无限跑
-		update.Status = StatusTerminated
-		update.TerminatedReason = ReasonMaxRuns
+		update.TerminatedReason = reason
 	}
 	_ = dalUpdateTaskRun(ctx, s.db, task.ID, update)
+}
+
+// reasonOf 计算本轮结束后任务的终止原因；空串表示继续运行。
+func reasonOf(met bool, task *Task) string {
+	if met {
+		return ReasonConditionMet
+	}
+	if task.MaxRuns > 0 && task.RunCount+1 >= task.MaxRuns {
+		return ReasonMaxRuns
+	}
+	return ""
 }
 
 // truncate 按字符截断。

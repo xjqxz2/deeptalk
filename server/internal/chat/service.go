@@ -36,6 +36,8 @@ type Emitter func(event string, payload any) error
 type ScheduleStore interface {
 	// CreateFromTool 用当前会话上下文创建任务，返回任务 ID、名称与间隔秒数。
 	CreateFromTool(ctx context.Context, userID, conversationID uint, in ScheduleToolInput) (uint, string, int, error)
+	// ConversationSummary 返回该会话下任务的执行概况，供模型回答「任务跑过没有」这类问题。
+	ConversationSummary(ctx context.Context, userID, conversationID uint) string
 }
 
 // ScheduleToolInput 是模型创建任务时提供的参数。
@@ -239,6 +241,20 @@ func (s *Service) Get(ctx context.Context, userID, conversationID uint) (*Conver
 	return conv, messages, nil
 }
 
+// MessagesAfter 返回 ID 大于 afterID 的消息，用于前端轮询增量刷新。
+// afterID 为 0 时等价于取全部（首次加载仍然走 Get）。
+func (s *Service) MessagesAfter(ctx context.Context, userID, conversationID, afterID uint) (*Conversation, []Message, error) {
+	conv, err := s.findConversation(ctx, userID, conversationID)
+	if err != nil {
+		return nil, nil, err
+	}
+	messages, err := dalListMessagesAfter(ctx, s.db, conv.ID, afterID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return conv, messages, nil
+}
+
 // Feedback 记录用户对助手消息的赞 / 踩。
 func (s *Service) Feedback(ctx context.Context, userID, messageID uint, rating string) error {
 	if rating != "" && rating != "up" && rating != "down" {
@@ -416,7 +432,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 		return nil
 	}
 
-	runtimeInfo := s.runtimeContext(ctx, userID, in.ClientIP)
+	runtimeInfo := s.runtimeContext(ctx, userID, assistant.ConversationID, in.ClientIP)
 	history, historyTokens, err := s.buildHistory(ctx, conv, userMsg.ID, runtimeInfo)
 	if err != nil {
 		s.finishError(context.WithoutCancel(ctx), conv, assistant, "", "", err, emit)
@@ -2073,7 +2089,7 @@ func (s *Service) buildHistoryFor(ctx context.Context, userID uint, conv *Conver
 
 // runtimeContext 生成每轮对话注入的当前时间与位置。
 // 位置优先级：用户手动设置 > IP 定位 > 配置兜底。
-func (s *Service) runtimeContext(ctx context.Context, userID uint, clientIP string) string {
+func (s *Service) runtimeContext(ctx context.Context, userID, conversationID uint, clientIP string) string {
 	location, timezone := s.lookupLocation(ctx, clientIP)
 	// 位置来自内嵌离线库（ip2region），国内城市级精度可用；
 	// 但移动网络 IP 本身可能被运营商登记在其他地市，所以仍标明是粗定位。
@@ -2092,7 +2108,15 @@ func (s *Service) runtimeContext(ctx context.Context, userID uint, clientIP stri
 	if approximate {
 		locationLine = location + "（按 IP 粗定位，运营商 IP 可能登记在外地市）"
 	}
-	return fmt.Sprintf("【环境信息】\n当前时间：%s\n当前位置：%s", now.Format("2006-01-02 15:04:05"), locationLine)
+	base := fmt.Sprintf("【环境信息】\n当前时间：%s\n当前位置：%s", now.Format("2006-01-02 15:04:05"), locationLine)
+	// 这个会话里若有定时任务，把执行情况一并给出：
+	// 否则模型只能干说「我这边看不到运行记录」，用户会以为任务没生效。
+	if s.schedules != nil {
+		if summary := s.schedules.ConversationSummary(ctx, userID, conversationID); summary != "" {
+			base += "\n\n" + summary
+		}
+	}
+	return base
 }
 
 // lookupLocation 返回客户端所在位置与时区。

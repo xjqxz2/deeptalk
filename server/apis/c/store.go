@@ -39,6 +39,24 @@ func (h *StoreController) List(c *gin.Context) {
 	responses.OK(c, gin.H{"items": items, "usage": usage})
 }
 
+// Get 返回某条记录的值。
+// 值可能是 Cookie / Token，前端默认遮住，用户点「显示」才展开；这里按需返回，
+// 不做脱敏是因为用户有权查看自己的数据，脱敏反而让人无法核对内容。
+func (h *StoreController) Get(c *gin.Context) {
+	current := middleware.CurrentUser(c)
+	value, note, err := h.store.Get(c.Request.Context(), current.ID, c.Param("key"))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			responses.Fail(c, responses.CodeNotFound, "该项不存在")
+			return
+		}
+		_ = c.Error(err)
+		responses.Fail(c, responses.CodeInternal, "读取失败")
+		return
+	}
+	responses.OK(c, gin.H{"key": c.Param("key"), "value": value, "note": note})
+}
+
 // Delete 删除一条记录。
 func (h *StoreController) Delete(c *gin.Context) {
 	current := middleware.CurrentUser(c)

@@ -17,6 +17,19 @@ export function getConversation(id: number | string): Promise<{ conversation: Co
   return get<{ conversation: Conversation; messages: ChatMessage[] }>(`/c/conversations/${encodeURIComponent(String(id))}`)
 }
 
+/**
+ * 增量拉取会话消息：只返回 ID 大于 afterId 的消息。
+ * 用于会话页轮询，让定时任务跑完后写入的新消息自动出现。
+ */
+export function getMessagesAfter(
+  id: number | string,
+  afterId: number,
+): Promise<{ messages: ChatMessage[] }> {
+  return get<{ messages: ChatMessage[] }>(
+    `/c/conversations/${encodeURIComponent(String(id))}/messages?after_id=${afterId}`,
+  )
+}
+
 /** 重命名会话。 */
 export function renameConversation(id: number, title: string): Promise<{ conversation: Conversation }> {
   return patch<{ conversation: Conversation }>(`/c/conversations/${id}`, { title })

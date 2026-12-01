@@ -17,15 +17,17 @@ import (
 
 // fakeRunner 记录被调用的次数，并按预设结果回答判定。
 type fakeRunner struct {
-	mu          sync.Mutex
-	runCalls    int
-	judgeCalls  int
-	runResult   string
-	runErr      error
-	judgeMet    bool
-	judgeErr    error
-	ensureCalls int
-	ensureID    uint
+	mu           sync.Mutex
+	runCalls     int
+	judgeCalls   int
+	runResult    string
+	runErr       error
+	judgeMet     bool
+	judgeErr     error
+	ensureCalls  int
+	ensureID     uint
+	deliverCalls int
+	delivered    []string
 }
 
 func (f *fakeRunner) EnsureConversation(ctx context.Context, userID uint, title string) (uint, error) {
@@ -33,6 +35,14 @@ func (f *fakeRunner) EnsureConversation(ctx context.Context, userID uint, title 
 	f.ensureCalls++
 	f.mu.Unlock()
 	return f.ensureID, nil
+}
+
+func (f *fakeRunner) DeliverResult(ctx context.Context, userID, conversationID uint, taskName, result string, met bool, reason string) error {
+	f.mu.Lock()
+	f.deliverCalls++
+	f.delivered = append(f.delivered, result)
+	f.mu.Unlock()
+	return nil
 }
 
 func (f *fakeRunner) RunTask(ctx context.Context, userID, conversationID uint, prompt string) (string, error) {
@@ -217,5 +227,28 @@ func TestIsolation(t *testing.T) {
 	}
 	if err := svc.Delete(ctx, other.ID, task.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross-user delete should fail, got %v", err)
+	}
+}
+
+// TestDeliversResultToConversation 任务跑完必须把结果投递回创建它的会话，
+// 否则用户在那个对话里看不到任何执行痕迹（历史 bug）。
+func TestDeliversResultToConversation(t *testing.T) {
+	runner := &fakeRunner{runResult: "当前价格 98 元", judgeMet: false}
+	svc, u := newTestService(t, runner)
+	ctx := context.Background()
+	task, err := svc.Create(ctx, u, baseInput())
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	svc.db.Model(&Task{}).Where("id = ?", task.ID).Update("next_run_at", time.Now().Add(-time.Minute))
+	svc.Tick(ctx, time.Now(), 10)
+
+	runner.mu.Lock()
+	defer runner.mu.Unlock()
+	if runner.deliverCalls != 1 {
+		t.Fatalf("deliver called %d times, want 1", runner.deliverCalls)
+	}
+	if len(runner.delivered) != 1 || runner.delivered[0] != "当前价格 98 元" {
+		t.Fatalf("delivered = %v", runner.delivered)
 	}
 }

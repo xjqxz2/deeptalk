@@ -48,6 +48,13 @@ export const appRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/tasks/TasksPage.vue'),
         meta: { title: '定时任务管理', requiresAuth: true },
       },
+      {
+        // 存储管理：看小橘在对话里用 user_store 记住了什么，可查看明文与删除
+        path: 'store',
+        name: 'store',
+        component: () => import('@/pages/store/StorePage.vue'),
+        meta: { title: '存储管理', requiresAuth: true },
+      },
     ],
   },
   {

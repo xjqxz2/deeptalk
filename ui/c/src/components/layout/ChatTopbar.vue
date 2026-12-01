@@ -6,6 +6,7 @@ import { Modal } from 'ant-design-vue'
 import {
   ApiOutlined,
   ClockCircleOutlined,
+  DatabaseOutlined,
   FileZipOutlined,
   LogoutOutlined,
   MenuOutlined,
@@ -40,6 +41,8 @@ const title = computed(() => {
   if (route.name === 'personal-skills') return 'Skill 管理'
   // 定时任务管理页同样没有会话，标题固定
   if (route.name === 'tasks') return '定时任务管理'
+  // 存储管理页也没有会话，标题固定
+  if (route.name === 'store') return '存储管理'
   return chat.current?.title || '对话'
 })
 
@@ -61,11 +64,12 @@ function onUserMenu(info: { key: string }): void {
   if (info.key === 'personal-mcp') void openPage('personal-mcp')
   if (info.key === 'personal-skills') void openPage('personal-skills')
   if (info.key === 'tasks') void openPage('tasks')
+  if (info.key === 'store') void openPage('store')
   if (info.key === 'logout') void logout()
 }
 
-/** 打开 MCP 管理、Skill 管理或定时任务管理页。 */
-async function openPage(name: 'personal-mcp' | 'personal-skills' | 'tasks'): Promise<void> {
+/** 打开 MCP 管理、Skill 管理、定时任务管理或存储管理页。 */
+async function openPage(name: 'personal-mcp' | 'personal-skills' | 'tasks' | 'store'): Promise<void> {
   await router.push({ name })
 }
 
@@ -144,6 +148,10 @@ async function logout(): Promise<void> {
             <a-menu-item key="tasks">
               <ClockCircleOutlined />
               定时任务管理
+            </a-menu-item>
+            <a-menu-item key="store">
+              <DatabaseOutlined />
+              存储管理
             </a-menu-item>
             <a-menu-item key="logout">
               <LogoutOutlined />

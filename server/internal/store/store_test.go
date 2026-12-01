@@ -198,3 +198,23 @@ func TestDelete(t *testing.T) {
 		t.Fatalf("used after delete = %d, want 0", usage.Used)
 	}
 }
+
+// TestGetRejectsCrossUser 别人读不到我的值（详情接口最容易漏鉴权）。
+func TestGetRejectsCrossUser(t *testing.T) {
+	svc := newTestService(t)
+	ctx := context.Background()
+	if _, err := svc.Set(ctx, 1, "secret.key", "only-for-user-1", ""); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if _, _, err := svc.Get(ctx, 2, "secret.key"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-user get must fail, got %v", err)
+	}
+	// 用户 2 写同名键后，用户 1 的值不受影响
+	if _, err := svc.Set(ctx, 2, "secret.key", "user-2-value", ""); err != nil {
+		t.Fatalf("set user2: %v", err)
+	}
+	got, _, err := svc.Get(ctx, 1, "secret.key")
+	if err != nil || got != "only-for-user-1" {
+		t.Fatalf("user1 value = %q err = %v", got, err)
+	}
+}

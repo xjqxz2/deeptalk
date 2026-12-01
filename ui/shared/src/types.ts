@@ -560,3 +560,32 @@ export interface ScheduledTaskRun {
   /** 执行失败原因，空串表示正常 */
   error: string
 }
+
+/* ---------- 用户私有存储（user_store） ---------- */
+
+/**
+ * 一条私有存储记录（GET /c/store 的 items 元素）。
+ * 字段与服务端 store.Info 一一对应，不要改名。
+ * 注意：列表接口不返回明文值，要取值必须单独调 GET /c/store/:key。
+ */
+export interface StoreEntry {
+  /** 键名，如 mcp.github.cookie / token.jira */
+  key: string
+  /** 值的明文字节数（库里存的是密文，这里按明文算配额） */
+  size: number
+  /** 备注，可能为空串 */
+  note: string
+  /** 更新时间（RFC3339） */
+  updated_at: string
+}
+
+/**
+ * 私有存储用量：已用字节数 / 总配额字节数（服务端每账号 1MB）。
+ * 字段与服务端 store.Usage 一一对应。
+ */
+export interface StoreUsage {
+  /** 已用字节 */
+  used: number
+  /** 总配额字节，服务端当前为 1MB（quota <= 0 表示未知，不画进度） */
+  quota: number
+}

@@ -58,7 +58,8 @@ function parseSSEBlock(block: string): SSEBlock | null {
     }
   }
   if (dataLines.length === 0) return null
-  return { event, data: dataLines.join('\n'), id }
+  return {
+    event, data: dataLines.join('\n'), id }
 }
 
 export const useChatStore = defineStore('chat', () => {
@@ -310,6 +311,27 @@ export const useChatStore = defineStore('chat', () => {
     } finally {
       if (token === loadSeq) loadingMessages.value = false
     }
+  }
+
+  /**
+   * 拉取当前会话在 afterId 之后的新消息并追加。
+   * 定时任务执行完会把结果写回原会话，这里靠轮询把它取回来，
+   * 用户停留在对话页时就能直接看到，不用手动刷新。
+   */
+  async function pollNewMessages(conversationId: number): Promise<number> {
+    const run = runs.get(conversationId)
+    // 正在流式生成时不要并行拉取，SSE 会自己带来增量
+    if (!run || run.generating) return 0
+    const lastId = run.messages.length ? run.messages[run.messages.length - 1].id : 0
+    if (!lastId) return 0
+    const data = await chatApi.getMessagesAfter(conversationId, lastId).catch(() => null)
+    if (!data || data.messages.length === 0) return 0
+    const known = new Set(run.messages.map((item) => item.id))
+    const fresh = data.messages.filter((item) => !known.has(item.id))
+    if (fresh.length === 0) return 0
+    // 用 splice 就地追加，保持 messages 的数组引用不变
+    run.messages.splice(run.messages.length, 0, ...fresh)
+    return fresh.length
   }
 
   /** 重命名当前或指定会话。 */
@@ -840,6 +862,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   return {
+    pollNewMessages,
     conversations,
     groupedConversations,
     models,

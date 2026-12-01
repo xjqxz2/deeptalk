@@ -136,6 +136,7 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 		// 定时任务：只能管理自己的
 		// 用户私有存储：只能看键名与用量，写入由 AI 工具完成
 		cGroup.GET("/store", storeController.List)
+		cGroup.GET("/store/:key", storeController.Get)
 		cGroup.DELETE("/store/:key", storeController.Delete)
 
 		cGroup.GET("/tasks", scheduleController.List)
@@ -161,6 +162,7 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 		cGroup.GET("/conversations", chatController.List)
 		cGroup.POST("/conversations", chatController.Create)
 		cGroup.GET("/conversations/:id", chatController.Get)
+		cGroup.GET("/conversations/:id/messages", chatController.Messages)
 		cGroup.PATCH("/conversations/:id", chatController.Rename)
 		cGroup.DELETE("/conversations/:id", chatController.Delete)
 		cGroup.POST("/conversations/batch-delete", chatController.BatchDelete)

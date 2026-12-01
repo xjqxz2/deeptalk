@@ -198,6 +198,14 @@ func dalOwnedConversationIDs(ctx context.Context, db *gorm.DB, userID uint, ids 
 }
 
 // dalListMessages 按 ID 升序返回会话的全部消息。
+// dalListMessagesAfter 读取 ID 大于 afterID 的消息，用于前端增量刷新。
+func dalListMessagesAfter(ctx context.Context, db *gorm.DB, conversationID, afterID uint) ([]Message, error) {
+	var items []Message
+	err := db.WithContext(ctx).Where("conversation_id = ? AND id > ?", conversationID, afterID).
+		Order("id ASC").Find(&items).Error
+	return items, err
+}
+
 func dalListMessages(ctx context.Context, db *gorm.DB, conversationID uint) ([]Message, error) {
 	var items []Message
 	err := db.WithContext(ctx).Where("conversation_id = ?", conversationID).

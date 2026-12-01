@@ -136,7 +136,37 @@ async function load(): Promise<void> {
   }
 }
 
-onMounted(load)
+/**
+ * 定时任务执行完会把结果写回本会话，这里每 20 秒拉一次增量消息。
+ * 只在不生成时轮询：流式期间 SSE 自己会带来增量，再拉一次是浪费。
+ * 页面不可见时跳过，避免把后台切换的标签页也一直挂着请求。
+ */
+let pollTimer: number | null = null
+function startPolling(): void {
+  stopPolling()
+  pollTimer = window.setInterval(async () => {
+    const id = chat.current?.id
+    if (!id || document.hidden) return
+    try {
+      const added = await chat.pollNewMessages(id)
+      if (added > 0 && atBottom.value) await nextTick().then(() => scrollToBottom())
+    } catch {
+      // 轮询失败不打扰用户，下一轮会再试
+    }
+  }, 20000)
+}
+
+/** 停止轮询，避免路由切换后旧定时器继续跑。 */
+function stopPolling(): void {
+  if (pollTimer !== null) {
+    window.clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+onMounted(() => {
+  void load().then(() => startPolling())
+})
 
 watch(booting, async (value) => {
   if (value) return
@@ -150,6 +180,7 @@ watch(booting, async (value) => {
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
+  stopPolling()
 })
 
 watch(

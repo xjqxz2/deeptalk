@@ -49,6 +49,43 @@ func (s *Service) RunTask(ctx context.Context, userID, conversationID uint, prom
 	return builder.String(), nil
 }
 
+// DeliverResult 把一次任务执行的结果作为助手消息追加到原会话。
+// 不建立「用户提问 + 助手回答」的两条消息，只写一条带标识的助手消息：
+// 任务结果属于系统播报，不需要伪装成用户的问题。
+func (s *Service) DeliverResult(ctx context.Context, userID, conversationID uint, taskName, result string, met bool, reason string) error {
+	conv, err := s.findConversation(ctx, userID, conversationID)
+	if err != nil {
+		return err
+	}
+	// 标题里点明来源与结果状态，前端据 task_marker 渲染徽标
+	marker := "定时任务:" + taskName
+	switch reason {
+	case "condition_met":
+		marker += "（已完成，任务结束）"
+	case "max_runs":
+		marker += "（已达最大次数，任务结束）"
+	}
+	body := strings.TrimSpace(result)
+	if body == "" {
+		body = "本轮没有产出内容。"
+	}
+	message := &Message{
+		UserID:         userID,
+		ConversationID: conv.ID,
+		Role:           RoleAssistant,
+		Content:        body,
+		Status:         StatusComplete,
+		ModelName:      "定时任务",
+		TaskMarker:     marker,
+	}
+	if err := dalCreateMessage(ctx, s.db, message); err != nil {
+		return err
+	}
+	// 让会话在侧栏里冒到最前，用户一眼能看到有新结果
+	now := time.Now()
+	return dalUpdateConversation(ctx, s.db, conv.ID, ConversationUpdate{UpdatedAt: &now})
+}
+
 // JudgeCondition 让模型判断完成条件是否已满足。
 // 只接受「是 / 否」两种回答；解析不出来时按「未完成」处理，
 // 避免因为模型输出不确定就把任务误终止。
