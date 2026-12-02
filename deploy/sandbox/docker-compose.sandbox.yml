@@ -1,0 +1,38 @@
+# 代码执行器（与 deeptalk 主服务配套）。
+#
+# 关键约束：
+# - network_mode: none —— 容器完全没有网络栈，被执行的代码连不到外网、也连不到同机其它服务；
+#   与主服务通过共享目录里的 Unix socket 通信（不需要网络）。
+# - read_only 根文件系统 + 仅 /tmp 与 socket 目录可写；
+# - 非 root 运行（uid 10002）；
+# - 内存 / CPU / PID 全部封顶，避免死循环或内存炸弹拖垮宿主机。
+services:
+  sandbox:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: deeptalk-sandbox:local
+    container_name: deeptalk-sandbox
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    user: "10002:10002"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: "1.0"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    volumes:
+      - sandbox-run:/run/sandbox
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket;s=socket.socket(socket.AF_UNIX);s.connect('/run/sandbox/sandbox.sock')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  sandbox-run:

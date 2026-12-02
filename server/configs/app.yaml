@@ -125,6 +125,12 @@ web_search:
   # 是否启用 Obscura 反检测模式；默认关闭以降低延迟
   stealth: false
 
+sandbox:
+  # 代码执行器：通过 Unix socket 通信，执行器本身不开网络。
+  # 留空表示不启用 run_code 工具（生产由 compose 挂载 socket 后自动生效）。
+  socket_path: ""
+  timeout_sec: 20
+
 geo:
   # 是否启用 IP 定位。数据来自内嵌的 ip2region 离线库，不发网络请求、不限流。
   enabled: true

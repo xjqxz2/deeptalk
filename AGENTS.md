@@ -253,6 +253,20 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 前端入口：`/store`（「存储管理」），显示用量条、键名、大小、备注、更新时间，可查看（默认遮罩，点「显示」展开）与删除。
 - 配额超限时 `set` 返回明确提示（已用/上限），让模型知道该先删再写。
 
+### 7.2.11 代码沙箱（run_code）
+
+- **本机没有 KVM**，Firecracker / E2B / CubeSandbox 这类 microVM 方案不可用；gVisor 的下载源在部署时不可达。最终用**自建执行器**：`deploy/sandbox/`（Dockerfile + server.py + compose 片段）。
+- **隔离靠三层**，缺一层都不行：
+  1. 容器：`--network none`（无网络栈，连不到外网也连不到同机服务）、`--read-only`、非 root（uid 10002）、`--cap-drop ALL`、`no-new-privileges`、`--pids-limit 128`、`--memory 256m`、`--cpus 1.0`；
+  2. 执行器进程：每次执行用 `setrlimit` 限制 `RLIMIT_AS/CPU/FSIZE/NOFILE/NPROC`，子进程超时强杀；
+  3. 应用层：源码 ≤16KB、输出 ≤16KB、超时 ≤10 秒。
+- **通信走 Unix socket**（`/run/sandbox/sandbox.sock`，`sandbox-run` 卷同时挂给主服务与执行器）。执行器无网络，**不能改成 TCP**——那会重新给代码留出网络路径。
+- 应用侧 `internal/sandbox` 只发请求与截断输出，**绝不在应用进程内执行用户代码**（进程里有数据库和密钥）。
+- 开关：`app.yaml` 的 `sandbox.socket_path` 或 `DEEPTALK_SANDBOX_SOCKET`；为空时 `run_code` 工具不注册。
+- 语言只有 **python / bash**（`server.py` 的 `LANGUAGES` 与 Go 侧 `supported` 必须一致）。JavaScript 需要 nodejs，Debian 上要多拉 105MB 依赖，小机器构建太慢，按需再加。
+- 结果用 **A2UI 卡片**呈现（后端直接构造，不让模型调 `render_ui`）：执行结果需要稳定显示，不能因为模型忘了渲染就丢。
+- 已知限制：共享宿主机内核，不是 microVM 级隔离；沙箱里能读到自己容器内的 `/proc`（这是容器内视角，不是宿主机）。
+
 ### 7.3 小程序 WebSocket
 
 `/api/v1/c/ws`，帧格式 `{type, ...}`：`send / stop / interject`。**`ws.send(frame)` 内部已经 `JSON.stringify`，调用方必须传对象，不能传字符串**（否则服务端解析失败直接断连）。

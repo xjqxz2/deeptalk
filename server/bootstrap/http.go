@@ -18,6 +18,7 @@ import (
 	"deeptalk/internal/memo"
 	"deeptalk/internal/personal"
 	"deeptalk/internal/provider"
+	"deeptalk/internal/sandbox"
 	"deeptalk/internal/schedule"
 	"deeptalk/internal/search"
 	"deeptalk/internal/setting"
@@ -107,6 +108,11 @@ func (a *App) startHTTP(ctx context.Context) error {
 	billingService := billing.NewService(a.DB)
 	memos := memo.NewService(a.DB)
 	userStore := store.NewService(a.DB, cfg.Security.Secret)
+	// 执行器只通过 Unix socket 通信；socket 路径为空即表示不启用代码执行
+	sandboxService := sandbox.NewService(sandbox.Options{
+		SocketPath: cfg.Sandbox.SocketPath,
+		Timeout:    time.Duration(cfg.Sandbox.TimeoutSec) * time.Second,
+	})
 
 	chats := chat.NewService(a.DB, providers, users, searcher, attachments, settings, chat.Config{
 		// 定时任务需要 chat 才能执行，这里先留空，构造完后再回填
@@ -114,6 +120,7 @@ func (a *App) startHTTP(ctx context.Context) error {
 		Memos:           memos,
 		Personal:        personalService,
 		Store:           userStore,
+		Sandbox:         sandboxService,
 		ReasoningEffort: cfg.Upstream.ReasoningEffort,
 		CompactRatio:    cfg.Context.CompactRatio,
 		KeepRatio:       cfg.Context.KeepRatio,
