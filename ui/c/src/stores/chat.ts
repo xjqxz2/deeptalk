@@ -500,11 +500,15 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  async function send(content: string, options: { regenerate?: boolean } = {}): Promise<void> {
+  async function send(
+    content: string,
+    options: { regenerate?: boolean; uiAction?: { name: string; context: Record<string, unknown> } } = {},
+  ): Promise<void> {
     const conversation = current.value
     const run = currentRun.value
     if (!conversation || !run) return
     const regenerate = options.regenerate === true
+    const uiAction = options.uiAction
     const text = content.trim()
     // 生成中不再拒绝输入：改为插话，服务端在当前轮结束后接着处理
     if (run.generating && !regenerate && text) {
@@ -750,6 +754,8 @@ export const useChatStore = defineStore('chat', () => {
                 model_id: selectedModel.value?.id ?? 0,
                 attachment_ids: pendingAttachments.map((item) => item.id),
                 regenerate,
+                // 卡片动作：服务端据此告诉模型「这是点击，不是打字」
+                ...(uiAction ? { ui_action: uiAction } : {}),
               }
             : { resume: true, last_seq: lastSeq }
         const streamBody = JSON.stringify(payload)

@@ -108,6 +108,16 @@ type StreamInput struct {
 	ClientIP      string // 客户端公网 IP，用于注入当前位置
 	Interjection  bool   // 本轮是插话：用户消息允许在上一轮生成结束后紧接着问
 	Platform      string // 客户端平台标识：mp-weixin / web / app
+	// UIAction 非空表示本轮由「卡片按钮」触发，存动作名与上下文。
+	// 单独一个字段而不是混在 Content 里：模型需要区分「用户手打的」和「用户点的」，
+	// 后者往往只需执行动作，不必再复述一遍问题。
+	UIAction *UIActionInput
+}
+
+// UIActionInput 是 A2UI 卡片动作的入参。
+type UIActionInput struct {
+	Name    string         // 动作名，如 confirm / select_plan
+	Context map[string]any // 附带信息，由卡片定义
 }
 
 // DailyUsage 是按天聚合的用量。

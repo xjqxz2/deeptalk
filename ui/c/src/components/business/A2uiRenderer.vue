@@ -4,11 +4,16 @@
  * 只在消息确实包含 A2UI 时才动态加载渲染器，避免普通对话承担额外包体。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { message } from 'ant-design-vue'
 import type { MessageProcessor, SurfaceModel } from '@a2ui/web_core/v0_9'
 import type { A2UIMessage } from '@deeptalk/shared'
 
 const props = defineProps<{ messages: A2UIMessage[] }>()
+
+/**
+ * 卡片里的按钮被点击时抛给上层，由上层转成一条用户动作发给模型。
+ * 传的是动作名与上下文，不是代码——A2UI 本身不执行任何脚本。
+ */
+const emit = defineEmits<{ action: [{ name: string; context: Record<string, unknown> }] }>()
 
 const host = ref<HTMLElement | null>(null)
 const error = ref('')
@@ -97,13 +102,6 @@ function applySurfaceTheme(element: HTMLElement): void {
  * A2UI 按钮点击：surface 内部由 @a2ui/lit 渲染，这里统一接管点击，
  * 至少给出可见反馈，避免「点了没反应」。
  */
-function onHostClick(event: MouseEvent): void {
-  const target = (event.target as HTMLElement | null)?.closest('button, a, [role="button"]')
-  if (!target) return
-  const label = (target.textContent || '').trim() || '操作'
-  message.info(`已执行：${label}`)
-}
-
 onMounted(async () => {
   if (!props.messages.length || !host.value) return
   try {
@@ -112,7 +110,14 @@ onMounted(async () => {
       import('@a2ui/lit/v0_9'),
     ])
     if (disposed || !host.value) return
-    processor = new MessageProcessor([basicCatalog])
+    // 第二个参数是动作回调：A2UI 的 action.event 会走到这里。
+    // 没有它的话，卡片上的按钮点下去毫无反应（曾经就是这样）。
+    processor = new MessageProcessor([basicCatalog], (action) => {
+      const name = String(action?.name ?? '').trim()
+      if (!name) return
+      const context = (action?.context ?? {}) as Record<string, unknown>
+      emit('action', { name, context })
+    })
     processor.onSurfaceCreated((surface) => {
       const element = document.createElement('a2ui-surface') as SurfaceElement
       element.className = 'a2ui-surface'
@@ -147,7 +152,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="a2ui-wrap">
-    <div ref="host" class="a2ui-host" @click="onHostClick" />
+    <div ref="host" class="a2ui-host" />
     <p v-if="error" class="a2ui-error">界面暂时无法渲染：{{ error }}</p>
   </div>
 </template>

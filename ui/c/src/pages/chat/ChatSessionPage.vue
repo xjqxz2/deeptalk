@@ -84,6 +84,33 @@ async function handleSend(): Promise<void> {
 }
 
 /** 重新生成最后一条回答。 */
+/**
+ * 卡片按钮被点击：把动作转成一条用户消息发给模型。
+ * 动作只是「名字 + 上下文」，不含代码，所以这里拼成一句人能读懂的话，
+ * 既让模型知道发生了什么，也让用户在对话里看到自己点过什么。
+ */
+async function handleA2uiAction(action: { name: string; context: Record<string, unknown> }): Promise<void> {
+  if (chat.generating) {
+    message.info('小橘正在回答，稍等一下再操作')
+    return
+  }
+  const detail = Object.entries(action.context ?? {})
+    .filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== '')
+    .map(([key, value]) => {
+      const text = typeof value === 'object' ? JSON.stringify(value) : String(value)
+      return `${key}=${text}`
+    })
+    .join('、')
+  // 用户看到一条可读的记录，同时把结构化动作单独传给服务端：
+  // 模型需要知道「这是点击」，而不是用户手打的这句话。
+  const content = detail ? `「${action.name}」${detail}` : `「${action.name}」`
+  try {
+    await chat.send(content, { uiAction: { name: action.name, context: action.context } })
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '操作失败，请稍后重试')
+  }
+}
+
 async function handleRegenerate(): Promise<void> {
   if (chat.generating) return
   atBottom.value = true
@@ -232,6 +259,7 @@ watch(
           :busy="chat.generating"
           @regenerate="handleRegenerate"
           @feedback="(rating: 'up' | 'down') => handleFeedback(item, rating)"
+          @a2ui-action="handleA2uiAction"
         />
 
         <div v-if="!chat.messages.length" class="empty-session">

@@ -234,6 +234,7 @@ func (h *ChatController) Stream(c *gin.Context) {
 		Regenerate:    req.Regenerate,
 		ClientIP:      clientIP,
 		Platform:      clientPlatform(c),
+		UIAction:      toUIAction(req.UIAction),
 	}
 
 	run := h.hub.start(key)
@@ -415,4 +416,12 @@ func (h *ChatController) Feedback(c *gin.Context) {
 		return
 	}
 	responses.OK(c, nil)
+}
+
+// toUIAction 把请求里的卡片动作转成服务层入参。
+func toUIAction(action *requests.UIActionRequest) *chat.UIActionInput {
+	if action == nil || action.Name == "" {
+		return nil
+	}
+	return &chat.UIActionInput{Name: action.Name, Context: action.Context}
 }

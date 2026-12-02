@@ -38,6 +38,15 @@ type StreamRequest struct {
 	// 服务端会把缓冲区里漏掉的事件补发，再继续实时推送。
 	Resume  bool `json:"resume"`   // 是否为续传请求
 	LastSeq int  `json:"last_seq"` // 客户端最后收到的事件序号
+	// 卡片动作：用户在 A2UI 卡片上点了按钮，把动作名与上下文带给服务端。
+	// 与 content 分开传，服务端才能告诉模型「这是点击，不是打字」。
+	UIAction *UIActionRequest `json:"ui_action"`
+}
+
+// UIActionRequest 是 A2UI 卡片动作的入参。
+type UIActionRequest struct {
+	Name    string         `json:"name" binding:"required,max=64"` // 动作名
+	Context map[string]any `json:"context"`                        // 附带信息
 }
 
 // Bind 绑定流式请求；重新生成时 content 可为空，业务层再做校验。

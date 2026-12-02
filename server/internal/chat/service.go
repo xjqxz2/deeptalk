@@ -436,6 +436,11 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 	}
 
 	runtimeInfo := s.runtimeContext(ctx, userID, assistant.ConversationID, in.ClientIP)
+	// 本轮由卡片按钮触发时，明确告诉模型这是「点击」而不是「手打的文字」，
+	// 它就知道该直接执行动作，不用再复述用户的问题。
+	if in.UIAction != nil && strings.TrimSpace(in.UIAction.Name) != "" {
+		runtimeInfo += "\n\n" + describeUIAction(in.UIAction)
+	}
 	history, historyTokens, err := s.buildHistory(ctx, conv, userMsg.ID, runtimeInfo)
 	if err != nil {
 		s.finishError(context.WithoutCancel(ctx), conv, assistant, "", "", err, emit)
@@ -2126,6 +2131,22 @@ func (s *Service) runtimeContext(ctx context.Context, userID, conversationID uin
 		}
 	}
 	return base
+}
+
+// describeUIAction 把卡片动作描述成模型能理解的一段说明。
+func describeUIAction(action *UIActionInput) string {
+	var builder strings.Builder
+	builder.WriteString("【卡片操作】用户点击了界面上生成的按钮，动作名：")
+	builder.WriteString(action.Name)
+	if len(action.Context) > 0 {
+		payload, err := json.Marshal(action.Context)
+		if err == nil {
+			builder.WriteString("\n附带信息：")
+			builder.WriteString(string(payload))
+		}
+	}
+	builder.WriteString("\n这表示用户已完成一次界面交互，请直接据此推进（执行对应动作或继续下一步），不需要再确认一遍。")
+	return builder.String()
 }
 
 // lookupLocation 返回客户端所在位置与时区。

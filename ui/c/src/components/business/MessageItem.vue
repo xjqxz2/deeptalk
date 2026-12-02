@@ -31,6 +31,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   (event: 'regenerate'): void
   (event: 'feedback', rating: 'up' | 'down'): void
+  /** 卡片里的按钮被点击：交给上层转成一次用户动作发给模型 */
+  (event: 'a2uiAction', action: { name: string; context: Record<string, unknown> }): void
 }>()
 
 /** Markdown 容器，用于绑定代码复制委托。 */
@@ -201,7 +203,11 @@ watch(html, () => {
           {{ message.notice }}
         </div>
 
-        <A2uiRenderer v-if="message.a2ui?.length" :messages="message.a2ui" />
+        <A2uiRenderer
+          v-if="message.a2ui?.length"
+          :messages="message.a2ui"
+          @action="(payload) => emit('a2uiAction', payload)"
+        />
 
         <!-- 定时任务标识：小徽标，独立一行，不参与正文排版 -->
         <div v-if="taskMarkers.length" class="task-markers">

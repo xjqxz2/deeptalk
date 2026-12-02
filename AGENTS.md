@@ -216,6 +216,10 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - `render_ui` 工具描述里的 **Button action 示例必须与规范一致**：`{"action":{"event":{"name":"confirm","context":{...}}}}` 或 `{"action":{"functionCall":{"@call":"openUrl","args":{...}}}}`。**不能写 `{"action":{"name":"..."}}`**——模型会照着示例生成，被 A2UI 校验器拒绝（历史 bug：示例写错导致所有按钮界面渲染失败）。
 - 前端 `A2uiRenderer.vue` 渲染前会归一化：把旧形状 `action.name` 自动包成 `action.event`，救回已入库的历史消息。
 - 渲染失败**不要把校验器原文展示给用户**（一串英文 Zod 报错），`friendlyError` 收敛成一句人话，细节写 console。
+- **卡片按钮的回传链路**：`MessageProcessor` 的第二个参数是 action 回调，**必须传**，否则卡片按钮点了毫无反应。链路：`A2uiRenderer` 接回调 → emit `action` → `MessageItem` 冒泡 `a2ui-action` → `ChatSessionPage.handleA2uiAction` → `chat.send(content, {uiAction})` → 请求体带 `ui_action` → 后端 `describeUIAction` 把「这是点击，不是打字」注入上下文。
+- `ui_action` 与 `content` **分开传**：content 是给人看的记录，ui_action 是给模型的结构化动作，混在一起模型会当成用户手打的文字。
+- **组件树的 `children` 必须包含按钮组件本身**：`{"id":"col","children":["title","btn"]}` 而不是只写按钮里的文字节点 `btn_text`，否则按钮根本不会被创建（踩过）。
+- Lit 组件渲染在 **shadow DOM** 里，Playwright 的 `getByRole` 穿不透，测试要点进 `shadowRoot` 递归找。
 - 事件 envelope 必须是 `version: "v0.9.1"`、`catalogId: https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json`、`surfaceId` 唯一；**格式不对会让页面卡死**（截图/定位都超时），排查时先核对这三项。
 
 ### 7.2.8 流式事件负载
@@ -366,6 +370,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 登录失败次数用「读-改-写」累加 | 并发爆破每次读到同一个旧值，永远到不了锁定阈值 | 单条 `UPDATE ... failed_attempts + 1` 原子自增并判定锁定 |
 | 登录成功用 `Save(user)` 整行写回 | 覆盖并发累加中的 `used_tokens` | 只 `Updates` 登录相关列 |
 | 「第一个注册/首登的人当管理员」 | 删掉管理员后下一个人自动提权 | 管理员只由迁移创建或后台授予 |
+| A2UI 卡片按钮点了没反应 | `MessageProcessor` 没传 action 回调，动作被丢弃 | 回调 → emit → 冒泡 → `chat.send(..., {uiAction})`，请求体带 `ui_action` |
+| A2UI 组件树 `children` 漏了按钮自身 | 按钮不渲染，只有文字 | `children` 要写组件 id（`btn`），不是它的文字节点（`btn_text`） |
 | 把允许含 `/` 的键名拼进 URL 路径 | `%2F` 被 Gin 按解码后的 Path 拆段，接口直接 404 | 改用 `?key=` 查询参数（query 也参与签名） |
 | 把 `Store` 同时塞进 `chat.Config` 和 `Deps` 时只改了一处 | chat 拿到 nil 工具报「未启用」，或 router 拿到 nil 直接 panic（`Service.List(0x0)`） | 两个字面量都要有；nil 指针 panic 的栈会直接指到 `internal/store.(*Service)` |
 | 定时任务只在专用会话里跑，结果不回原对话 | 用户在原对话看不到执行痕迹，以为任务没生效 | 每轮结束 `DeliverResult` 往原会话追加一条带标识的助手消息 |
