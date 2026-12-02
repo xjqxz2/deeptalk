@@ -149,7 +149,11 @@ class Server(ThreadingUnixStreamServer):
 
 
 def main() -> None:
-    os.makedirs(os.path.dirname(SOCKET_PATH), exist_ok=True)
+    socket_dir = os.path.dirname(SOCKET_PATH)
+    os.makedirs(socket_dir, exist_ok=True)
+    # 1777（sticky，同 /tmp）：主服务以另一个 uid 运行，需要对目录有写权限
+    # 才能 connect 到 socket。目录属主是执行器，但两边都能进入与创建。
+    os.chmod(socket_dir, 0o1777)
     if os.path.exists(SOCKET_PATH):
         os.unlink(SOCKET_PATH)
     with Server(SOCKET_PATH, Handler) as server:

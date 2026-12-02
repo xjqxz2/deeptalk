@@ -265,6 +265,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 开关：`app.yaml` 的 `sandbox.socket_path` 或 `DEEPTALK_SANDBOX_SOCKET`；为空时 `run_code` 工具不注册。
 - 语言只有 **python / bash**（`server.py` 的 `LANGUAGES` 与 Go 侧 `supported` 必须一致）。JavaScript 需要 nodejs，Debian 上要多拉 105MB 依赖，小机器构建太慢，按需再加。
 - 结果用 **A2UI 卡片**呈现（后端直接构造，不让模型调 `render_ui`）：执行结果需要稳定显示，不能因为模型忘了渲染就丢。
+- **socket 目录必须是 1777**：主服务以 uid 10001 运行、执行器以 10002，`connect(2)` 要求对 socket 所在目录有写权限，否则连接直接失败（表现为工具"未启用"或调用无响应）。目录权限由 `server.py` 启动时 `chmod 0o1777` 保证。
+- **验证代码真的执行了**：不要看模型回答（它会编造"我已实际运行"）。用模型不可能知道的值验证——`import time; print(time.time())` 打印时间戳，或 `os.getpid()`。`tool_call → tool_result → a2ui` 三个事件齐全才算跑通。
 - 已知限制：共享宿主机内核，不是 microVM 级隔离；沙箱里能读到自己容器内的 `/proc`（这是容器内视角，不是宿主机）。
 
 ### 7.3 小程序 WebSocket

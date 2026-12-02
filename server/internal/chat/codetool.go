@@ -50,7 +50,18 @@ func (s *Service) runCode(ctx context.Context, call provider.ToolCall, emit Emit
 	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil {
 		return "", fmt.Errorf("invalid run_code arguments: %w", err)
 	}
+	// 和其他工具一致：执行前先把调用事件推给前端，界面才能显示「正在运行代码」
+	toolID := fmt.Sprintf("code-%d", time.Now().UnixNano())
+	if emit != nil {
+		_ = emit("tool_call", ToolCallPayload{
+			ID: toolID, Name: "run_code", Kind: "code",
+			Input: map[string]any{"language": args.Language, "code": args.Code},
+		})
+	}
 	result, err := s.sandbox.Run(ctx, args.Language, args.Code, args.TimeoutMS)
+	if emit != nil {
+		_ = emit("tool_result", ToolResultPayload{ID: toolID, OK: err == nil})
+	}
 	if err != nil {
 		// 失败原因要让模型知道，它才能改代码重试
 		switch {

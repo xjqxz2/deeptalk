@@ -13,7 +13,9 @@ RUN apt-get update \
 RUN useradd --uid 10002 --create-home --shell /usr/sbin/nologin runner
 
 COPY server.py /opt/sandbox/server.py
-RUN mkdir -p /run/sandbox && chown runner:runner /run/sandbox
+# 目录设为 1777：socket 由执行器创建，但主服务以另一个 uid 连接，
+# 需要对目录有写权限（unix socket 的 connect 要求这点）。
+RUN mkdir -p /run/sandbox && chmod 1777 /run/sandbox
 
 USER runner
 ENV SANDBOX_SOCKET=/run/sandbox/sandbox.sock

@@ -33,6 +33,9 @@ services:
   # 被执行的代码跑在这一层里，与主服务只通过 Unix socket 通信。
   sandbox:
     image: deeptalk-sandbox:local
+    # 执行器镜像在目标机上本地构建（不含业务代码，无需走 registry）；
+    # 不写 never 的话 compose 会去 Docker Hub 拉同名的公开镜像而超时。
+    pull_policy: never
     container_name: deeptalk-sandbox
     restart: unless-stopped
     network_mode: none
