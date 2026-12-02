@@ -219,7 +219,9 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - **卡片按钮的回传链路**：`MessageProcessor` 的第二个参数是 action 回调，**必须传**，否则卡片按钮点了毫无反应。链路：`A2uiRenderer` 接回调 → emit `action` → `MessageItem` 冒泡 `a2ui-action` → `ChatSessionPage.handleA2uiAction` → `chat.send(content, {uiAction})` → 请求体带 `ui_action` → 后端 `describeUIAction` 把「这是点击，不是打字」注入上下文。
 - `ui_action` 与 `content` **分开传**：content 是给人看的记录，ui_action 是给模型的结构化动作，混在一起模型会当成用户手打的文字。
 - **组件树的 `children` 必须包含按钮组件本身**：`{"id":"col","children":["title","btn"]}` 而不是只写按钮里的文字节点 `btn_text`，否则按钮根本不会被创建（踩过）。
-- Lit 组件渲染在 **shadow DOM** 里，Playwright 的 `getByRole` 穿不透，测试要点进 `shadowRoot` 递归找。
+- **A2UI 组件其实渲染在 light DOM**：`<a2ui-surface>` 自己**没有** shadowRoot，`a2ui-card` / `a2ui-basic-button` 等自定义元素直接在 light DOM 里，各自内部才是普通标签（`div.a2ui-card`、`button.a2ui-button`）。所以**样式写在 `A2uiRenderer.vue` 的 `<style scoped>` 里用 `:deep()` 覆盖**，不要去 `shadowRoot` 注入（注入到空树，完全无效，踩过）。
+- 组件的**类名在内部元素上，不在自定义元素宿主上**：`a2ui-basic-row` 自身没有 `.a2ui-row` 类。需要「组里第一个按钮」这类选择器时用**元素名**（`a2ui-basic-row > a2ui-basic-button:first-child`），用 `.a2ui-row >` 匹配不到。
+- 视觉口径：外层 `.a2ui-host` **不再画边框和留白**，卡片由 A2UI 的 `Card` 自己表达；嵌套卡片去掉第二层边框，否则「卡中卡」看起来脏。主按钮填充 `--dt-brand`，次按钮描边。
 - 事件 envelope 必须是 `version: "v0.9.1"`、`catalogId: https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json`、`surfaceId` 唯一；**格式不对会让页面卡死**（截图/定位都超时），排查时先核对这三项。
 
 ### 7.2.8 流式事件负载
@@ -371,6 +373,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 登录成功用 `Save(user)` 整行写回 | 覆盖并发累加中的 `used_tokens` | 只 `Updates` 登录相关列 |
 | 「第一个注册/首登的人当管理员」 | 删掉管理员后下一个人自动提权 | 管理员只由迁移创建或后台授予 |
 | A2UI 卡片按钮点了没反应 | `MessageProcessor` 没传 action 回调，动作被丢弃 | 回调 → emit → 冒泡 → `chat.send(..., {uiAction})`，请求体带 `ui_action` |
+| 往 A2UI 组件的 shadowRoot 注入样式 | 组件没有 shadowRoot，注入到空树，样式完全不生效 | 在 `<style scoped>` 里用 `:deep()` 覆盖（组件在 light DOM） |
 | A2UI 组件树 `children` 漏了按钮自身 | 按钮不渲染，只有文字 | `children` 要写组件 id（`btn`），不是它的文字节点（`btn_text`） |
 | 把允许含 `/` 的键名拼进 URL 路径 | `%2F` 被 Gin 按解码后的 Path 拆段，接口直接 404 | 改用 `?key=` 查询参数（query 也参与签名） |
 | 把 `Store` 同时塞进 `chat.Config` 和 `Deps` 时只改了一处 | chat 拿到 nil 工具报「未启用」，或 router 拿到 nil 直接 panic（`Service.List(0x0)`） | 两个字面量都要有；nil 指针 panic 的栈会直接指到 `internal/store.(*Service)` |
