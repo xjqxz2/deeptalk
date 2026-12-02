@@ -43,8 +43,14 @@ if [ -f "$DATA_DIR/deeptalk.db" ]; then
   find "$APP_DIR/backups" -name 'deeptalk-*.tar.gz' -mtime +14 -delete 2>/dev/null || true
 fi
 
-echo "拉取镜像 $TAG..."
-DEEPTALK_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" pull
+# 镜像已经在本机时跳过拉取：CI 会先 docker save | ssh | docker load 直接送过来，
+# 再拉一次只会撞上国内镜像源缓存的旧 latest（表现为「部署成功但跑的还是上一版」）。
+if docker image inspect "${IMAGE_REPO:-}:${TAG}" >/dev/null 2>&1; then
+  echo "镜像 ${IMAGE_REPO}:${TAG} 已在本机，跳过拉取"
+else
+  echo "拉取镜像 $TAG..."
+  DEEPTALK_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" pull
+fi
 
 echo "启动新版本..."
 DEEPTALK_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" up -d --remove-orphans

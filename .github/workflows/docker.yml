@@ -6,6 +6,13 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main, master]
+  # 支持手动触发一次部署：国内镜像源缓存或抽风时，用它在不改代码的情况下重新发布
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "构建后直接部署到服务器（跳过 registry 拉取，改用 SSH 直传）"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -133,12 +140,40 @@ jobs:
   deploy:
     name: Deploy to server
     needs: image
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.DEPLOY_ENABLED == 'true'
+    if: |
+      (github.event_name == 'workflow_dispatch' && inputs.deploy) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.DEPLOY_ENABLED == 'true')
     runs-on: ubuntu-latest
     environment: production
     permissions:
       contents: read
     steps:
+      # 直接把镜像送过去，不再让目标机去 registry 拉：
+      # 国内镜像源（nju / 1ms）会缓存 latest，经常返回「已是最新」的旧镜像，
+      # 或者干脆 503，导致部署完跑的还是上一个版本。
+      - name: Ship image over SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          IMAGE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('sha-{0}', github.sha) || github.ref_name }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deeptalk_deploy
+          chmod 600 ~/.ssh/deeptalk_deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -p "$DEPLOY_PORT" -i ~/.ssh/deeptalk_deploy -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "docker image prune -f >/dev/null 2>&1 || true"
+          docker save "$IMAGE_NAME:$IMAGE_TAG" | gzip -1 | \
+            ssh -p "$DEPLOY_PORT" -i ~/.ssh/deeptalk_deploy -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "gunzip | docker load"
+
       - name: Deploy over SSH
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
@@ -147,7 +182,7 @@ jobs:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/srv/deeptalk' }}
-          IMAGE_TAG: ${{ github.ref_name }}
+          IMAGE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('sha-{0}', github.sha) || github.ref_name }}
         run: |
           set -euo pipefail
           install -m 700 -d ~/.ssh
