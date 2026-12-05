@@ -13,46 +13,14 @@ services:
       - "${DEEPTALK_PORT:-9821}:9821"
     volumes:
       - ${DEEPTALK_DATA_DIR:-/srv/deeptalk/data}:/app/data
-      # 与执行器共享 Unix socket（执行器无网络，只能这样通信）
-      - sandbox-run:/run/sandbox
     env_file:
       - .env
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       DEEPTALK_ADDR: 0.0.0.0:9821
-      # 指向执行器 socket；执行器没起来时 run_code 工具自动不注册
-      DEEPTALK_SANDBOX_SOCKET: /run/sandbox/sandbox.sock
     stop_grace_period: 20s
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
-
-  # 代码执行器：无网络、非 root、只读根文件系统、资源封顶。
-  # 被执行的代码跑在这一层里，与主服务只通过 Unix socket 通信。
-  sandbox:
-    image: deeptalk-sandbox:local
-    # 执行器镜像在目标机上本地构建（不含业务代码，无需走 registry）；
-    # 不写 never 的话 compose 会去 Docker Hub 拉同名的公开镜像而超时。
-    pull_policy: never
-    container_name: deeptalk-sandbox
-    restart: unless-stopped
-    network_mode: none
-    read_only: true
-    user: "10002:10002"
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    pids_limit: 128
-    mem_limit: 256m
-    cpus: "1.0"
-    tmpfs:
-      - /tmp:rw,nosuid,size=64m
-    volumes:
-      - sandbox-run:/run/sandbox
-
-volumes:
-  sandbox-run:
-

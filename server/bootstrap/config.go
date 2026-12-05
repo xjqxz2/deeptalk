@@ -28,7 +28,6 @@ type Config struct {
 	WeChat    WeChatConfig    `yaml:"wechat"`     // 小程序凭据（access_token 管理）
 	Context   ContextConfig   `yaml:"context"`    // 长上下文压缩
 	Geo       GeoConfig       `yaml:"geo"`        // IP 定位
-	Sandbox   SandboxConfig   `yaml:"sandbox"`    // 代码执行器
 }
 
 // AppConfig 保存进程级基础配置。
@@ -126,12 +125,6 @@ type SSHMCPConfig struct {
 // 只做城市级定位，不采集浏览器精确坐标。
 type GeoConfig struct {
 	Enabled bool `yaml:"enabled"` // 是否启用 IP 定位（数据来自内嵌 ip2region 离线库，无网络请求）
-}
-
-// SandboxConfig 保存代码执行器配置。
-type SandboxConfig struct {
-	SocketPath string `yaml:"socket_path"` // 执行器 Unix socket 路径，空表示不启用
-	TimeoutSec int    `yaml:"timeout_sec"` // 单次调用总超时（秒）
 }
 
 // WeChatConfig 保存微信小程序相关配置。
@@ -299,12 +292,6 @@ func applyEnvOverrides(cfg *Config) {
 		if n, err := strconv.Atoi(v); err == nil {
 			cfg.WebSearch.TimeoutSec = n
 		}
-	}
-	if v := os.Getenv("DEEPTALK_SANDBOX_SOCKET"); v != "" {
-		cfg.Sandbox.SocketPath = v
-	}
-	if cfg.Sandbox.TimeoutSec <= 0 {
-		cfg.Sandbox.TimeoutSec = 20
 	}
 	if v := os.Getenv("DEEPTALK_GEO_ENABLED"); v != "" {
 		cfg.Geo.Enabled = v == "true" || v == "1"
