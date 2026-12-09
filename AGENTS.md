@@ -259,6 +259,28 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 前端入口：`/store`（「存储管理」），显示用量条、键名、大小、备注、更新时间，可查看（默认遮罩，点「显示」展开）与删除。
 - 配额超限时 `set` 返回明确提示（已用/上限），让模型知道该先删再写。
 
+### 7.2.11 应用容器（AI_APP / deepapps）
+
+- **deepapps 是独立项目**，跑在宿主机（`network_mode: host`），只监听回环，是唯一持有 `docker.sock` 的进程。deeptalk 不碰 docker，只通过 MCP 调它。
+- 目录 `internal/deepapps`：按用户维护 MCP 会话（`X-Deepapps-Owner` 在**握手时**就绑定，所以每人一条会话），工具目录全进程只取一次。协议实现仍在 `internal/mcp`（官方 go-sdk），它现在同时支持 stdio 与 Streamable HTTP。
+- **容器里必须用 `host.docker.internal`**：deepapps 只监听回环，`127.0.0.1:9824` 在容器里指向 deeptalk 自己。compose 需要 `extra_hosts: host.docker.internal:host-gateway`。
+- 调用超时 300 秒（`app_deploy` 是同步的，要等构建 + 健康检查）；**握手单独 5 秒**，避免 deepapps 挂掉时用户的首条消息白等。
+- `app_deploy` 失败是**正常返回**（`success=false` + `log_tail`），不是协议错误。模型要把 `log_tail` 原话转述，不要自己编原因。
+- 公网地址 `https://deeptalk.peon.top/apps/<app_id>/` 由 nginx 提供，**不经过 deeptalk 的路由**；不要拼成别的形状。
+- 会话失效（deepapps 重启）会自动丢弃重连并重试一次；连接失败后 60 秒内不再重试（`errorCooldown`），避免每个请求都卡在握手。
+- 配额、审计、用户隔离仍然在 deeptalk；deepapps 只认密钥与 owner 头，不认 deeptalk 的业务规则。
+- 工具：`app_list / app_get / app_create / app_put_files / app_deploy / app_build_status / app_start / app_stop / app_restart / app_rollback / app_logs / app_delete / app_reconcile`。模型侧不传 owner。
+
+**前端入口（右侧应用面板）**
+
+- 组件 `components/business/AppPanel.vue` + 状态 `stores/appPanel.ts`，挂在 `ChatLayout` 里，**只在 `appPanel.open` 为真时渲染**（常驻会白占一栏宽度）。
+- 桌面端是第三栏：默认 480px，左边缘可拖 320–900px，宽度存 `localStorage`；`<1024` 变成全屏浮层（`position: fixed`），手机与刘海屏各自让出 `env(safe-area-inset-*)`。
+- 入口有两个：顶栏「应用面板」图标（`aria-label="打开应用面板"`）与头像菜单「应用面板」。**≤640px 时 `.more-btn` 全部隐藏**，所以手机上只有头像菜单这一条路，删图标时别把菜单项一起删了。
+- iframe 用 `sandbox="allow-scripts allow-forms"`，**不给 `allow-same-origin`**：应用与 PWA 同源，一旦同时给，应用能移除 sandbox 再刷新，等于能读 `localStorage`、能用 Cookie 调 `/api/v1/c/*`。
+- 面板会扫描对话正文里的 `/apps/<id>` 自动收进顶部切换条，所以模型只要把地址写出来，用户不用手动粘贴。
+- `/apps/` 必须留在 `public/sw.js` 的 bypass 里，否则应用停掉时会被离线页顶成「网络已断开」。
+- 列表接口 `GET /c/apps` 实时调用 `app_list` 并做容错解析（`internal/deepapps/list.go`，容忍 `apps/items/顶层数组` 三种形状）；**管理器不可用时返回 200 + `enabled=false` + `message`**，不是错误码——面板是可选功能，不该让用户看到一屏红色报错。
+
 ### 7.3 小程序 WebSocket
 
 `/api/v1/c/ws`，帧格式 `{type, ...}`：`send / stop / interject`。**`ws.send(frame)` 内部已经 `JSON.stringify`，调用方必须传对象，不能传字符串**（否则服务端解析失败直接断连）。
@@ -360,6 +382,11 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 往 A2UI 组件的 shadowRoot 注入样式 | 组件没有 shadowRoot，注入到空树，样式完全不生效 | 在 `<style scoped>` 里用 `:deep()` 覆盖（组件在 light DOM） |
 | A2UI 组件树 `children` 漏了按钮自身 | 按钮不渲染，只有文字 | `children` 要写组件 id（`btn`），不是它的文字节点（`btn_text`） |
 | 把允许含 `/` 的键名拼进 URL 路径 | `%2F` 被 Gin 按解码后的 Path 拆段，接口直接 404 | 改用 `?key=` 查询参数（query 也参与签名） |
+| 在容器里用 `127.0.0.1:9824` 连 deepapps | 连到 deeptalk 自己，工具全部失败且报错莫名 | 用 `host.docker.internal`，compose 加 `extra_hosts: host-gateway` |
+| `app_deploy` 的调用超时按普通工具设成 30 秒 | 部署没完就判超时，用户看到失败但容器其实起来了 | 调用超时 ≥300 秒；握手超时单独设 5 秒 |
+| 把 deepapps 的 `success=false` 当成工具异常 | 模型自己编失败原因，用户被误导 | 它是正常返回，原样转述 `log_tail` |
+| 应用面板常驻挂载（不写 `v-if`） | 关闭时也白占 480px，顶栏按钮被挤到中间 | `v-if="appPanel.open"` 才渲染 |
+| 640px 以下只做顶栏图标入口 | 手机上图标被 `display:none`，用户没有入口 | 头像菜单也放一项「应用面板」 |
 | 把 `Store` 同时塞进 `chat.Config` 和 `Deps` 时只改了一处 | chat 拿到 nil 工具报「未启用」，或 router 拿到 nil 直接 panic（`Service.List(0x0)`） | 两个字面量都要有；nil 指针 panic 的栈会直接指到 `internal/store.(*Service)` |
 | 定时任务只在专用会话里跑，结果不回原对话 | 用户在原对话看不到执行痕迹，以为任务没生效 | 每轮结束 `DeliverResult` 往原会话追加一条带标识的助手消息 |
 | 完成条件判定失败当成「已完成」 | 一次上游抖动就把任务永久终止 | 判定失败按未完成处理，下轮继续判 |

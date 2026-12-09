@@ -54,6 +54,7 @@ type Deps struct {
 	Personal    *personal.Service   // 个人 MCP 与 Skill
 	Schedules   *schedule.Service   // 定时任务
 	Store       *store.Service      // 用户私有存储
+	Apps        capi.AppLister      // 应用容器管理器（deepapps）；nil 表示未启用
 }
 
 // NewRouter 装配全部路由、中间件与静态资源。
@@ -86,6 +87,7 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 	personalController := capi.NewPersonalController(deps.Personal)
 	scheduleController := capi.NewScheduleController(deps.Schedules)
 	storeController := capi.NewStoreController(deps.Store)
+	appsController := capi.NewAppsController(deps.Apps)
 	bMemoController := b.NewMemoController(deps.Memos, deps.Audits)
 	memoMCP := memo.Handler(deps.Memos)
 	attachmentController := capi.NewAttachmentController(deps.Attachments)
@@ -140,6 +142,9 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 		// 所以统一走 query 参数（query 也参与签名，安全口径不变）。
 		cGroup.GET("/store/entry", storeController.Get)
 		cGroup.DELETE("/store/entry", storeController.Delete)
+
+		// 应用列表：数据来自 deepapps 的 app_list，deeptalk 只做投影不落库
+		cGroup.GET("/apps", appsController.List)
 
 		cGroup.GET("/tasks", scheduleController.List)
 		cGroup.GET("/tasks/:id", scheduleController.Get)

@@ -8,13 +8,16 @@ import { useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { useAppStore } from '@/stores/app'
 import { useChatStore } from '@/stores/chat'
+import { useAppPanelStore } from '@/stores/appPanel'
 import { usePwaInstall } from '@/composables/usePwaInstall'
 import ChatSidebar from '@/components/layout/ChatSidebar.vue'
 import ChatTopbar from '@/components/layout/ChatTopbar.vue'
+import AppPanel from '@/components/business/AppPanel.vue'
 import PwaInstallGuide from '@/components/business/PwaInstallGuide.vue'
 
 const app = useAppStore()
 const chat = useChatStore()
+const appPanel = useAppPanelStore()
 const router = useRouter()
 const { ios, android, iosSafari, guideOpen } = usePwaInstall()
 
@@ -83,6 +86,9 @@ onBeforeUnmount(() => {
         <router-view />
       </main>
     </div>
+    <!-- 右侧应用面板：只在打开时挂载，否则会白占一栏宽度；
+         桌面端是第三栏，窄屏与移动端由组件内部样式变成浮层 -->
+    <AppPanel v-if="appPanel.open" />
 
     <PwaInstallGuide v-model:open="guideOpen" :ios="ios" :android="android" :ios-safari="iosSafari" />
   </div>

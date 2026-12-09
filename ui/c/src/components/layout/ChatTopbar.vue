@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Modal } from 'ant-design-vue'
 import {
   ApiOutlined,
+  AppstoreOutlined,
   ClockCircleOutlined,
   DatabaseOutlined,
   FileZipOutlined,
@@ -20,12 +21,14 @@ import { useAppStore } from '@/stores/app'
 import { useChatStore } from '@/stores/chat'
 import { usePwaInstall } from '@/composables/usePwaInstall'
 import { useUserStore } from '@/stores/user'
+import { useAppPanelStore } from '@/stores/appPanel'
 import AccountSettingsModal from '@/components/business/AccountSettingsModal.vue'
 import ShareModal from '@/components/business/ShareModal.vue'
 
 const app = useAppStore()
 const chat = useChatStore()
 const userStore = useUserStore()
+const appPanel = useAppPanelStore()
 const router = useRouter()
 const route = useRoute()
 const { available: installAvailable, install: installApp } = usePwaInstall()
@@ -65,6 +68,7 @@ function onUserMenu(info: { key: string }): void {
   if (info.key === 'personal-skills') void openPage('personal-skills')
   if (info.key === 'tasks') void openPage('tasks')
   if (info.key === 'store') void openPage('store')
+  if (info.key === 'apps') appPanel.toggle()
   if (info.key === 'logout') void logout()
 }
 
@@ -79,6 +83,7 @@ function onMoreMenu(info: { key: string }): void {
   if (info.key === 'install') void installApp()
   if (info.key === 'shortcuts') shortcutsOpen.value = true
   if (info.key === 'new') void newChat()
+  if (info.key === 'apps') appPanel.toggle()
   if (info.key === 'account') accountOpen.value = true
   if (info.key === 'logout') void logout()
 }
@@ -153,6 +158,10 @@ async function logout(): Promise<void> {
               <DatabaseOutlined />
               存储管理
             </a-menu-item>
+            <a-menu-item key="apps">
+              <AppstoreOutlined />
+              应用面板
+            </a-menu-item>
             <a-menu-item key="logout">
               <LogoutOutlined />
               退出登录
@@ -160,6 +169,17 @@ async function logout(): Promise<void> {
           </a-menu>
         </template>
       </a-dropdown>
+      <a-tooltip title="应用面板" placement="bottom">
+        <button
+          type="button"
+          class="more-btn"
+          :class="{ active: appPanel.open }"
+          aria-label="打开应用面板"
+          @click="appPanel.toggle()"
+        >
+          <AppstoreOutlined />
+        </button>
+      </a-tooltip>
       <a-tooltip title="分享对话" placement="bottom">
         <button
           type="button"
@@ -186,6 +206,10 @@ async function logout(): Promise<void> {
               分享对话
             </a-menu-item>
             <a-menu-item key="shortcuts">键盘快捷键</a-menu-item>
+            <a-menu-item key="apps">
+              <AppstoreOutlined />
+              应用面板
+            </a-menu-item>
             <a-menu-item key="new">新建对话</a-menu-item>
             <a-menu-divider />
             <a-menu-item key="logout" danger>
@@ -310,6 +334,12 @@ async function logout(): Promise<void> {
 .more-btn:disabled {
   color: var(--dt-text-disabled);
   cursor: not-allowed;
+}
+
+/* 面板打开时按钮保持高亮，让用户知道右侧那条是应用面板 */
+.more-btn.active {
+  color: var(--dt-brand);
+  background: var(--dt-brand-soft);
 }
 
 .shortcuts {

@@ -13,6 +13,10 @@ services:
       - "${DEEPTALK_PORT:-9821}:9821"
     volumes:
       - ${DEEPTALK_DATA_DIR:-/srv/deeptalk/data}:/app/data
+    # deepapps 在宿主机上以 network_mode: host 运行且只监听回环，
+    # 容器里必须用 host.docker.internal 访问（127.0.0.1 是 deeptalk 自己）
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     env_file:
       - .env
     environment:

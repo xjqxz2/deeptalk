@@ -28,6 +28,7 @@ type Config struct {
 	WeChat    WeChatConfig    `yaml:"wechat"`     // 小程序凭据（access_token 管理）
 	Context   ContextConfig   `yaml:"context"`    // 长上下文压缩
 	Geo       GeoConfig       `yaml:"geo"`        // IP 定位
+	Deepapps  DeepappsConfig  `yaml:"deepapps"`   // AI 应用容器管理器（MCP 接入）
 }
 
 // AppConfig 保存进程级基础配置。
@@ -125,6 +126,16 @@ type SSHMCPConfig struct {
 // 只做城市级定位，不采集浏览器精确坐标。
 type GeoConfig struct {
 	Enabled bool `yaml:"enabled"` // 是否启用 IP 定位（数据来自内嵌 ip2region 离线库，无网络请求）
+}
+
+// DeepappsConfig 配置 AI 应用容器管理器（deepapps）的 MCP 接入。
+// deepapps 以 network_mode: host 运行且只监听回环，所以容器里必须用
+// host.docker.internal 访问，不能用 127.0.0.1。
+type DeepappsConfig struct {
+	Enabled    bool   `yaml:"enabled"`     // 是否把应用工具下发给模型
+	Endpoint   string `yaml:"endpoint"`    // MCP 端点，例如 http://host.docker.internal:9824/mcp
+	Key        string `yaml:"key"`         // 调用方密钥（X-Deepapps-Key）
+	TimeoutSec int    `yaml:"timeout_sec"` // 单次工具调用超时（秒），部署需要等构建
 }
 
 // WeChatConfig 保存微信小程序相关配置。
@@ -313,6 +324,21 @@ func applyEnvOverrides(cfg *Config) {
 	if v := os.Getenv("DEEPTALK_MCP_TIMEOUT_SEC"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			cfg.MCP.TimeoutSec = n
+		}
+	}
+	// deepapps 的密钥属于凭据，只从环境变量读，不写进仓库里的 YAML
+	if v := os.Getenv("DEEPTALK_DEEPAPPS_ENABLED"); v != "" {
+		cfg.Deepapps.Enabled = v == "true" || v == "1"
+	}
+	if v := os.Getenv("DEEPTALK_DEEPAPPS_ENDPOINT"); v != "" {
+		cfg.Deepapps.Endpoint = v
+	}
+	if v := os.Getenv("DEEPTALK_DEEPAPPS_KEY"); v != "" {
+		cfg.Deepapps.Key = v
+	}
+	if v := os.Getenv("DEEPTALK_DEEPAPPS_TIMEOUT_SEC"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.Deepapps.TimeoutSec = n
 		}
 	}
 }

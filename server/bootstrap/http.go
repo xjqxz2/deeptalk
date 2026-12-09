@@ -110,6 +110,7 @@ func (a *App) startHTTP(ctx context.Context) error {
 	chats := chat.NewService(a.DB, providers, users, searcher, attachments, settings, chat.Config{
 		// 定时任务需要 chat 才能执行，这里先留空，构造完后再回填
 		ToolClient:      a.SSHMCP,
+		Apps:            a.DeepApps,
 		Memos:           memos,
 		Personal:        personalService,
 		Store:           userStore,
@@ -158,6 +159,7 @@ func (a *App) startHTTP(ctx context.Context) error {
 		Personal:    personalService,
 		Schedules:   scheduleService,
 		Store:       userStore,
+		Apps:        a.DeepApps,
 	}, a.Log)
 
 	listener, err := net.Listen("tcp", cfg.App.Addr)

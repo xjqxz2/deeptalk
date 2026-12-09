@@ -70,12 +70,21 @@ type Config struct {
 	Billing          Billing           // 套餐限额与计费；nil 表示不限制
 	Memos            *memo.Service     // 小橘灵感录；nil 表示不启用
 	ToolClient       ToolCaller        // 外部 MCP 工具（SSH 运维）；nil 表示不启用
+	Apps             AppClient         // 应用容器管理器（deepapps）；nil 表示不启用
 }
 
 // ToolCaller 是外部 MCP 工具的最小接口，便于测试替换。
 type ToolCaller interface {
 	Tools() []mcp.ToolInfo
 	CallTool(ctx context.Context, name string, args any) (string, error)
+}
+
+// AppClient 是应用容器管理器（deepapps）的能力。
+// 与 ToolCaller 的区别：会话按用户隔离（归属用户在握手时就绑定到请求头），
+// 所以每次调用都要带上 userID，不能用一个共享客户端。
+type AppClient interface {
+	Tools(ctx context.Context, userID uint) []mcp.ToolInfo
+	CallTool(ctx context.Context, userID uint, name string, args any) (string, error)
 }
 
 // Billing 抽象套餐限额与计费，便于测试替换。
@@ -115,6 +124,7 @@ type Service struct {
 	personal    *personal.Service   // 用户自己的 MCP 工具与 Skill
 	schedules   ScheduleStore       // 定时任务
 	store       *store.Service      // 用户私有存储
+	apps        AppClient           // 应用容器管理器
 }
 
 // NewService 创建会话服务。
@@ -148,7 +158,7 @@ func NewService(db *gorm.DB, providers *provider.Service, users *user.Service, s
 	}
 	return &Service{
 		db: db, providers: providers, users: users, search: searcher,
-		attachments: attachments, settings: settings, cfg: cfg, toolClient: cfg.ToolClient, geo: cfg.Geo, personal: cfg.Personal, schedules: cfg.Schedules, store: cfg.Store,
+		attachments: attachments, settings: settings, cfg: cfg, toolClient: cfg.ToolClient, geo: cfg.Geo, personal: cfg.Personal, schedules: cfg.Schedules, store: cfg.Store, apps: cfg.Apps,
 	}
 }
 
@@ -471,6 +481,11 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 	// 浏览器动作一次回答最多 40 步，避免在同一页面里反复点击打转
 	browserLeft := browserActionsPerTurn
 	executeTool := func(call provider.ToolCall) (string, error) {
+		// 应用容器工具（deepapps）：归属用户在 MCP 会话握手时就绑定了，
+		// 这里不能也不需要在参数里加 owner。
+		if s.isAppTool(ctx, userID, call.Name) {
+			return s.runAppTool(ctx, call, userID, emit, emitActivity)
+		}
 		// 外部 MCP 工具（SSH）：owner 必须在服务端强制注入，模型无法伪造，
 		// 否则任何人都能拿别人的会话 ID 或密钥去连机器。
 		if s.isPersonalTool(ctx, userID, call.Name) {
@@ -1014,6 +1029,22 @@ func (s *Service) availableTools(ctx context.Context, userID uint) []provider.To
 	for _, item := range tools {
 		known[item.Function.Name] = struct{}{}
 	}
+	// 应用容器工具（deepapps）：schema 由 MCP server 声明，原样透传；
+	// 归属用户靠会话请求头绑定，工具参数里没有 owner，模型也无法越权。
+	for _, item := range s.appTools(ctx, userID) {
+		if _, ok := known[item.Name]; ok {
+			continue
+		}
+		known[item.Name] = struct{}{}
+		tools = append(tools, provider.Tool{
+			Type: "function",
+			Function: provider.ToolFunction{
+				Name:        item.Name,
+				Description: item.Description,
+				Parameters:  item.InputSchema,
+			},
+		})
+	}
 	for _, item := range s.externalTools() {
 		if _, ok := known[item.Name]; ok {
 			continue
@@ -1130,6 +1161,99 @@ func (s *Service) runPersonalTool(ctx context.Context, call provider.ToolCall, u
 	}
 	_ = emit("tool_call", ToolCallPayload{ID: toolID, Name: call.Name, Kind: "mcp", Input: args})
 	out, err := s.personal.CallTool(ctx, userID, call.Name, args)
+	if err != nil {
+		_ = emit("tool_result", ToolResultPayload{ID: toolID, OK: false})
+		return fmt.Sprintf("工具执行失败：%v", err), nil
+	}
+	_ = emit("tool_result", ToolResultPayload{ID: toolID, OK: true})
+	return out, nil
+}
+
+// appTools 返回应用容器工具（deepapps）；未配置时为空。
+// 工具目录对所有用户相同，由客户端缓存，这里只是取一份副本。
+func (s *Service) appTools(ctx context.Context, userID uint) []mcp.ToolInfo {
+	if s.apps == nil || userID == 0 {
+		return nil
+	}
+	return s.apps.Tools(ctx, userID)
+}
+
+// isAppTool 判断工具是否来自应用容器管理器。
+func (s *Service) isAppTool(ctx context.Context, userID uint, name string) bool {
+	if s.apps == nil {
+		return false
+	}
+	for _, item := range s.appTools(ctx, userID) {
+		if item.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// appToolLabel 给前端一条人能看懂的活动文案。
+// 部署是最慢的一步（要等构建与健康检查），单独说明避免用户以为卡住。
+func appToolLabel(name string) string {
+	switch name {
+	case "app_list":
+		return "正在查看应用列表"
+	case "app_get":
+		return "正在查看应用详情"
+	case "app_create":
+		return "正在创建应用"
+	case "app_put_files":
+		return "正在写入应用代码"
+	case "app_deploy":
+		return "正在部署应用（构建 + 启动）"
+	case "app_build_status":
+		return "正在查看构建状态"
+	case "app_start":
+		return "正在启动应用"
+	case "app_stop":
+		return "正在停止应用"
+	case "app_restart":
+		return "正在重启应用"
+	case "app_rollback":
+		return "正在回滚应用"
+	case "app_logs":
+		return "正在读取应用日志"
+	case "app_delete":
+		return "正在删除应用"
+	case "app_reconcile":
+		return "正在对齐容器状态"
+	default:
+		return "正在操作应用"
+	}
+}
+
+// runAppTool 执行一条应用容器工具调用。
+// 结果原样返回给模型：deepapps 的失败是正常结果（success=false + log_tail），
+// 不要改写成「工具执行失败」，否则模型会自己编原因。
+func (s *Service) runAppTool(
+	ctx context.Context,
+	call provider.ToolCall,
+	userID uint,
+	emit Emitter,
+	emitActivity func(status, label, detail, rawURL string),
+) (string, error) {
+	if s.apps == nil {
+		return "应用管理未启用", nil
+	}
+	args := make(map[string]any)
+	if raw := strings.TrimSpace(call.Arguments); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &args); err != nil {
+			return "", fmt.Errorf("invalid %s arguments: %w", call.Name, err)
+		}
+	}
+	emitActivity("running", appToolLabel(call.Name), "", "")
+
+	toolID := "app-" + call.ID
+	if toolID == "app-" {
+		toolID = "app-" + call.Name
+	}
+	_ = emit("tool_call", ToolCallPayload{ID: toolID, Name: call.Name, Kind: "app", Input: args})
+
+	out, err := s.apps.CallTool(ctx, userID, call.Name, args)
 	if err != nil {
 		_ = emit("tool_result", ToolResultPayload{ID: toolID, OK: false})
 		return fmt.Sprintf("工具执行失败：%v", err), nil
@@ -1409,7 +1533,8 @@ func (s *Service) routeReasoning(ctx context.Context, model *provider.Model, pro
 	}
 	routerSystem := reasoningRouterPrompt
 	for _, message := range history {
-		if message.Role == "system" && message.Content != systemPrompt {
+		// 主提示词可能是 systemPrompt + Skill + 应用说明，用前缀判断而不是全等
+		if message.Role == "system" && !strings.HasPrefix(message.Content, systemPrompt) {
 			routerSystem += "\n\n" + message.Content
 		}
 	}
@@ -2042,6 +2167,19 @@ const systemPrompt = `你是小橘，一个真诚、自然、乐于助人的 AI 
 14. 需要点击才能看到的内容（翻页、展开、详情页、搜索框、表单）用 browser 工具操作：open 打开页面后，用返回快照里的 ref 点击或填写，再看新快照。不要凭空猜 selector，也不要用 browser 重复打开静态文章。
 13. 当用户要求卡片、对比表、表单、步骤、清单、数据面板或图文布局时，可以调用 render_ui 生成 A2UI 界面；不要在简单问答中滥用。界面已经表达的内容，正文只做简短补充。`
 
+// appPrompt 是启用应用容器（deepapps）时追加的系统提示。
+// 几条约定都来自接口契约，写错会让模型误判：部署是同步的、失败是正常结果、
+// 公网路径固定、沙箱里不能用绝对路径。
+const appPrompt = `
+
+应用开发（AI_APP）：
+1. 用户要做一个「小工具 / 网页 / 应用」时，用 app_ 系列工具把它做成真实能访问的应用：先 app_create 建应用（kind 选 static / node / python / go），再用 app_put_files 传文件（路径 + 内容，一次可传多个，全部用相对路径），最后 app_deploy 部署。
+2. app_deploy 是同步的：它会等到构建完成、容器起来、健康检查通过才返回。返回里 success=true 且 status=running 才算真的跑起来了；此时把完整地址 https://deeptalk.peon.top/apps/<app_id>/ 告诉用户。
+3. 部署失败也是正常返回（success=false，带 log_tail），不是工具坏了。把 log_tail 里的真实报错转述给用户并说明怎么改，不要自己编原因，也不要反复重试同一个错误。
+4. 改代码就是再 app_put_files + 再 app_deploy，版本会自动递增；要退回上一版用 app_rollback。想看运行日志用 app_logs，想看构建进度用 app_build_status。
+5. 应用运行在沙箱 iframe 里，不能依赖登录态，也不要把当前对话内容当成应用数据。资源必须用相对路径（./app.js、./style.css），单页应用用 hash 路由（#/settings），不要用 history.pushState('/xxx')，也不要用绝对路径开头（/assets/... 会 404）。
+6. 不要主动调用 app_delete；只有用户明确要求删除时才调，并且必须带 confirm=true。`
+
 // firstByteTimeout 返回本次生成的首字节超时：
 // 后台设置优先（10–300 秒），未配置时用配置文件里的默认值。
 func (s *Service) firstByteTimeout(ctx context.Context) time.Duration {
@@ -2072,6 +2210,9 @@ func (s *Service) buildHistoryFor(ctx context.Context, userID uint, conv *Conver
 	}
 	history := make([]provider.ChatMessage, 0, len(rows)+2)
 	prompt := systemPrompt + s.skillPrompt(ctx, userID)
+	if s.apps != nil {
+		prompt += appPrompt
+	}
 	history = append(history, provider.ChatMessage{Role: "system", Content: prompt})
 	tokens := estimateTokens(prompt)
 	if strings.TrimSpace(conv.Summary) != "" {

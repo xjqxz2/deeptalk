@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"deeptalk/internal/deepapps"
 	"deeptalk/internal/mcp"
 )
 
@@ -13,8 +14,10 @@ import (
 // 不让一个可选的浏览器工具阻断整个对话服务。
 func (a *App) startMCP(ctx context.Context) error {
 	cfg := a.Config.MCP
-	// SSH 与浏览器两个 MCP 互相独立：obscura 缺失不应该把 SSH 一起关掉
+	// SSH、浏览器、应用容器三个 MCP 互相独立：
+	// obscura 缺失不应该把 SSH 或 deepapps 一起关掉
 	defer a.startSSHMCP(ctx)
+	defer a.startDeepApps(ctx)
 	if !cfg.Enabled {
 		return nil
 	}
@@ -90,6 +93,10 @@ func (a *App) startSSHMCP(ctx context.Context) {
 
 // stopMCP 关闭 MCP 会话和 Obscura 子进程；HTTP 已先停止，不会再有新工具调用。
 func (a *App) stopMCP(ctx context.Context) error {
+	if a.DeepApps != nil {
+		a.DeepApps.Close()
+		a.DeepApps = nil
+	}
 	if a.SSHMCP != nil {
 		_ = a.SSHMCP.Close()
 		a.SSHMCP = nil
@@ -100,4 +107,34 @@ func (a *App) stopMCP(ctx context.Context) error {
 	err := a.MCP.Close()
 	a.MCP = nil
 	return err
+}
+
+// startDeepApps 接入应用容器管理器（deepapps）。
+// 它是独立进程，跑在宿主机上且只监听回环，所以容器里必须用
+// host.docker.internal，写 127.0.0.1 会连到 deeptalk 自己。
+// 探活失败也照样注册：compose 的启动顺序不保证，客户端会在首次调用时自动重连。
+func (a *App) startDeepApps(ctx context.Context) {
+	cfg := a.Config.Deepapps
+	if !cfg.Enabled {
+		a.Log.Info("deepapps disabled by config")
+		return
+	}
+	svc := deepapps.NewService(deepapps.Config{
+		Endpoint: cfg.Endpoint,
+		Key:      cfg.Key,
+		Timeout:  time.Duration(cfg.TimeoutSec) * time.Second,
+	}, a.Log)
+	if svc == nil {
+		a.Log.Warn("deepapps disabled: endpoint is empty")
+		return
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := svc.Probe(probeCtx); err != nil {
+		a.Log.Warn("deepapps not ready yet; app tools will retry on demand",
+			"error", err, "endpoint", cfg.Endpoint)
+	} else {
+		a.Log.Info("deepapps ready", "endpoint", cfg.Endpoint)
+	}
+	a.DeepApps = svc
 }

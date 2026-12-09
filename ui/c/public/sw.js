@@ -123,8 +123,15 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
-  // 管理后台与接口不进入 C 端缓存
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin')) return
+  // 管理后台、接口、AI 应用都不进入 C 端缓存：
+  // /apps/ 是 deepapps 反代出来的独立应用，被离线页顶掉会变成「网络已断开」的假象
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/admin') ||
+    url.pathname.startsWith('/apps/')
+  ) {
+    return
+  }
 
   if (request.mode === 'navigate') {
     event.respondWith(networkFirstNavigation(request))

@@ -22,6 +22,9 @@ services:
       - "${DEEPTALK_PORT:-9821}:9821"
     volumes:
       - deeptalk-data:/app/data
+    # 应用容器管理器 deepapps 跑在宿主机上，容器内用 host.docker.internal 访问
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       DEEPTALK_ADDR: 0.0.0.0:9821

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/exec"
 	"sort"
@@ -28,13 +29,17 @@ const (
 	DefaultTimeout = 30 * time.Second
 )
 
-// Config 描述一个 stdio MCP server。
+// Config 描述一个 MCP server，支持 stdio（子进程）与 Streamable HTTP 两种传输。
+// 填了 Endpoint 就走 HTTP，否则按 Command 起子进程；两种模式互斥。
 type Config struct {
-	Command         string            // 可执行文件，默认 obscura
-	Args            []string          // 启动参数，默认 ["mcp"]
-	Env             map[string]string // 追加或覆盖的环境变量
-	ProtocolVersion string            // MCP 协议版本，默认 2024-11-05
-	Timeout         time.Duration     // 连接与单次工具调用超时
+	Command         string            // 可执行文件，默认 obscura（仅 stdio）
+	Args            []string          // 启动参数，默认 ["mcp"]（仅 stdio）
+	Env             map[string]string // 追加或覆盖的环境变量（仅 stdio）
+	Endpoint        string            // HTTP 端点，例如 http://host.docker.internal:9824/mcp
+	Headers         map[string]string // HTTP 模式下每个请求附加的头（鉴权、归属用户等）
+	ProtocolVersion string            // MCP 协议版本，HTTP 模式由 SDK 协商，不传
+	Timeout         time.Duration     // 单次工具调用超时
+	ConnectTimeout  time.Duration     // 握手超时；为 0 时按 Timeout 推导
 }
 
 // Client 是进程级 MCP 会话；并发工具调用会串行化，避免共享浏览器状态互相干扰。
@@ -60,33 +65,22 @@ func Start(ctx context.Context, cfg Config, logger *slog.Logger) (*Client, error
 		logger = slog.Default()
 	}
 
-	cmd := exec.Command(cfg.Command, cfg.Args...)
-	cmd.Env = buildEnv(cfg.Env)
-	// MCP 的 stdout 被 SDK 占用；stderr 直接透传到容器日志，便于排查启动失败。
-	cmd.Stderr = os.Stderr
-
 	sdkClient := mcpsdk.NewClient(&mcpsdk.Implementation{
 		Name:    "DeepTalk",
 		Version: "1.0.0",
 	}, &mcpsdk.ClientOptions{Logger: logger})
 
-	// 启动握手不能占用整个工具调用预算：Obscura 异常时最多等 10 秒，
-	// 避免 Docker healthcheck 在 HTTP 端口就绪前把容器判死。
-	connectTimeout := cfg.Timeout
-	if connectTimeout > 10*time.Second {
-		connectTimeout = 10 * time.Second
-	}
-	if connectTimeout < 3*time.Second {
-		connectTimeout = 3 * time.Second
-	}
+	// 握手不能占用整个工具调用预算：调用超时可能是几分钟（部署），
+	// 但连接卡住时用户只是在等一个空的开始。
+	connectTimeout := cfg.ConnectTimeout
 	connectCtx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
-	session, err := sdkClient.Connect(connectCtx, &mcpsdk.CommandTransport{
-		Command:           cmd,
-		TerminateDuration: 3 * time.Second,
-	}, &mcpsdk.ClientSessionOptions{ProtocolVersion: cfg.ProtocolVersion})
+
+	// HTTP 与 stdio 只差一个 Transport：协议握手、分帧、取消都由 SDK 负责，
+	// 这里不做任何自研实现。
+	session, err := connect(connectCtx, sdkClient, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("connect mcp server %q: %w", cfg.Command, err)
+		return nil, err
 	}
 
 	client := &Client{
@@ -117,7 +111,7 @@ func Start(ctx context.Context, cfg Config, logger *slog.Logger) (*Client, error
 	}
 	sort.Strings(client.toolList)
 	logger.Info("mcp server connected",
-		"command", cfg.Command,
+		"server", serverLabel(cfg),
 		"protocol", cfg.ProtocolVersion,
 		"tools", client.toolList,
 	)
@@ -224,21 +218,98 @@ func contentText(content []mcpsdk.Content) string {
 }
 
 func normalizeConfig(cfg *Config) {
-	if strings.TrimSpace(cfg.Command) == "" {
-		cfg.Command = "obscura"
-	}
-	if len(cfg.Args) == 0 {
-		cfg.Args = []string{"mcp"}
-	}
-	if strings.TrimSpace(cfg.ProtocolVersion) == "" {
-		cfg.ProtocolVersion = DefaultProtocolVersion
+	// HTTP 模式不涉及子进程，Command/Args 保持原样，避免日志里出现无关字段
+	if cfg.Endpoint == "" {
+		if strings.TrimSpace(cfg.Command) == "" {
+			cfg.Command = "obscura"
+		}
+		if len(cfg.Args) == 0 {
+			cfg.Args = []string{"mcp"}
+		}
+		if strings.TrimSpace(cfg.ProtocolVersion) == "" {
+			cfg.ProtocolVersion = DefaultProtocolVersion
+		}
 	}
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = DefaultTimeout
 	}
-	if cfg.Timeout > 2*time.Minute {
-		cfg.Timeout = 2 * time.Minute
+	// stdio（浏览器）单次最多 2 分钟；HTTP 上的部署要等构建与健康检查，
+	// 放宽到 10 分钟，否则 app_deploy 一定超时。
+	maxCall := 2 * time.Minute
+	if cfg.Endpoint != "" {
+		maxCall = 10 * time.Minute
 	}
+	if cfg.Timeout > maxCall {
+		cfg.Timeout = maxCall
+	}
+	if cfg.ConnectTimeout <= 0 {
+		cfg.ConnectTimeout = 10 * time.Second
+		if cfg.Timeout < cfg.ConnectTimeout {
+			cfg.ConnectTimeout = cfg.Timeout
+		}
+	}
+	if cfg.ConnectTimeout < time.Second {
+		cfg.ConnectTimeout = time.Second
+	}
+	if cfg.ConnectTimeout > 30*time.Second {
+		cfg.ConnectTimeout = 30 * time.Second
+	}
+}
+
+// connect 按配置选择传输：填了 Endpoint 走 Streamable HTTP，否则起子进程。
+// 协议握手、分帧与取消全部交给 SDK，这里只装配 Transport。
+func connect(ctx context.Context, sdkClient *mcpsdk.Client, cfg Config) (*mcpsdk.ClientSession, error) {
+	if cfg.Endpoint != "" {
+		httpClient := &http.Client{
+			Transport: &headerTransport{base: http.DefaultTransport, headers: cfg.Headers},
+		}
+		session, err := sdkClient.Connect(ctx, &mcpsdk.StreamableClientTransport{
+			Endpoint:   cfg.Endpoint,
+			HTTPClient: httpClient,
+			// 只做请求-响应，不需要服务端主动推送
+			DisableStandaloneSSE: true,
+		}, nil)
+		if err != nil {
+			return nil, fmt.Errorf("connect mcp server %q: %w", cfg.Endpoint, err)
+		}
+		return session, nil
+	}
+
+	cmd := exec.Command(cfg.Command, cfg.Args...)
+	cmd.Env = buildEnv(cfg.Env)
+	// MCP 的 stdout 被 SDK 占用；stderr 直接透传到容器日志，便于排查启动失败。
+	cmd.Stderr = os.Stderr
+	session, err := sdkClient.Connect(ctx, &mcpsdk.CommandTransport{
+		Command:           cmd,
+		TerminateDuration: 3 * time.Second,
+	}, &mcpsdk.ClientSessionOptions{ProtocolVersion: cfg.ProtocolVersion})
+	if err != nil {
+		return nil, fmt.Errorf("connect mcp server %q: %w", cfg.Command, err)
+	}
+	return session, nil
+}
+
+// serverLabel 是日志里的服务标识，HTTP 模式显示端点。
+func serverLabel(cfg Config) string {
+	if cfg.Endpoint != "" {
+		return cfg.Endpoint
+	}
+	return cfg.Command
+}
+
+// headerTransport 给每个 HTTP 请求附加固定头（鉴权密钥、归属用户）。
+type headerTransport struct {
+	base    http.RoundTripper
+	headers map[string]string
+}
+
+// RoundTrip 实现 http.RoundTripper。
+func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	for key, value := range t.headers {
+		clone.Header.Set(key, value)
+	}
+	return t.base.RoundTrip(clone)
 }
 
 func buildEnv(overrides map[string]string) []string {
