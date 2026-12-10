@@ -24,7 +24,10 @@ export interface MemoryItem {
 /** 列表与开关状态。 */
 export interface MemoryList {
   items: MemoryItem[]
+  /** 自动学习开关 */
   enabled: boolean
+  /** 对话中注入开关 */
+  inject: boolean
   last_run?: string
   last_error?: string
 }
@@ -47,4 +50,14 @@ export function deleteMemory(id: number): Promise<{ ok: boolean }> {
 /** 开关自动学习。 */
 export function setMemoryEnabled(enabled: boolean): Promise<{ enabled: boolean }> {
   return put<{ enabled: boolean }>('/c/memory/settings', { enabled })
+}
+
+/** 只读开关状态（输入框上的记忆按钮用，不需要拉全部记忆）。 */
+export function fetchMemoryState(): Promise<{ enabled: boolean; inject: boolean }> {
+  return get<{ enabled: boolean; inject: boolean }>('/c/memory/state')
+}
+
+/** 开关「对话中注入记忆」。 */
+export function setMemoryInject(inject: boolean): Promise<{ inject: boolean }> {
+  return put<{ inject: boolean }>('/c/memory/settings', { inject })
 }

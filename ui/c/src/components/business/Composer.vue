@@ -5,9 +5,12 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Attachment } from '@deeptalk/shared'
+import { message } from 'ant-design-vue'
 import ModelSelect from './ModelSelect.vue'
+import { fetchMemoryState, setMemoryInject } from '@/services/memory'
 import {
   ArrowUpOutlined,
+  BulbOutlined,
   CloseOutlined,
   FileTextOutlined,
   LoadingOutlined,
@@ -149,6 +152,44 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onViewportResize)
 })
 
+/**
+ * 记忆开关：控制这轮对话是否注入「小橘对你的了解」。
+ * 状态存在服务端，换设备、重装都保持一致（见 /c/memory 的 inject 字段）。
+ */
+const memoryOn = ref(false)
+const memoryBusy = ref(false)
+
+/** 首次渲染时读一次开关状态。 */
+onMounted(() => {
+  void loadMemoryState()
+})
+
+async function loadMemoryState(): Promise<void> {
+  try {
+    const data = await fetchMemoryState()
+    memoryOn.value = data.inject
+  } catch {
+    // 拿不到就按关闭处理：宁可少带记忆，也不要在用户没同意时注入
+    memoryOn.value = false
+  }
+}
+
+/** 切换并持久化。乐观更新：先改界面，失败再回滚。 */
+async function toggleMemory(): Promise<void> {
+  const next = !memoryOn.value
+  memoryBusy.value = true
+  memoryOn.value = next
+  try {
+    const data = await setMemoryInject(next)
+    memoryOn.value = data.inject
+  } catch {
+    memoryOn.value = !next
+    message.error('保存失败，请重试')
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
 defineExpose({ focus })
 </script>
 
@@ -217,6 +258,19 @@ defineExpose({ focus })
             @click="pickFiles"
           >
             <PaperClipOutlined />
+          </button>
+          <!-- 记忆开关：打开则这轮对话会带上「小橘对你的了解」，关闭则不带 -->
+          <button
+            class="icon-btn memory-btn"
+            :class="{ on: memoryOn }"
+            type="button"
+            :disabled="memoryBusy"
+            :title="memoryOn ? '记忆已开启：回答会参考小橘对你的了解' : '记忆已关闭：这轮回答不使用记忆'"
+            :aria-label="memoryOn ? '关闭记忆' : '开启记忆'"
+            :aria-pressed="memoryOn"
+            @click="toggleMemory"
+          >
+            <BulbOutlined />
           </button>
         </div>
         <div class="toolbar-right">
@@ -369,6 +423,16 @@ defineExpose({ focus })
 
 .composer-input::placeholder {
   color: var(--dt-text-faint);
+}
+
+/* 记忆开关：开启时主色高亮，关闭时与普通图标一致，一眼能看出状态 */
+.memory-btn.on {
+  color: var(--dt-brand);
+  background: color-mix(in srgb, var(--dt-brand) 12%, transparent);
+}
+
+.memory-btn.on:hover {
+  background: color-mix(in srgb, var(--dt-brand) 18%, transparent);
 }
 
 .composer-toolbar {

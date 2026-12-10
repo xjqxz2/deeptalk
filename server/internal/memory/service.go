@@ -51,6 +51,14 @@ func (s *Service) SetEnabled(ctx context.Context, userID uint, enabled bool) err
 	return dalSetEnabled(s.db.WithContext(ctx), userID, enabled)
 }
 
+// SetInject 开关「对话中注入记忆」。
+func (s *Service) SetInject(ctx context.Context, userID uint, inject bool) error {
+	if s == nil {
+		return errors.New("记忆功能未启用")
+	}
+	return dalSetInject(s.db.WithContext(ctx), userID, inject)
+}
+
 // Delete 删除一条记忆。
 func (s *Service) Delete(ctx context.Context, userID, id uint) error {
 	affected, err := dalDelete(s.db.WithContext(ctx), userID, id)
@@ -97,7 +105,8 @@ func (s *Service) Prompt(ctx context.Context, userID uint) string {
 		return ""
 	}
 	profile, err := dalProfile(s.db.WithContext(ctx), userID)
-	if err != nil || !profile.Enabled {
+	// 只看 Inject：关掉「自动学习」不影响已有记忆的注入
+	if err != nil || !profile.Inject {
 		return ""
 	}
 	rows, err := dalList(s.db.WithContext(ctx), userID)

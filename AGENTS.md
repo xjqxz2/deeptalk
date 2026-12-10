@@ -261,6 +261,13 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 整理只取最近 5 个会话的 30 条 user/assistant 正文（跳过思考链与工具结果），
   让模型输出**严格 JSON 数组**再落库；解析前先截取 `[` 到 `]`，因为模型常包代码围栏。
 - 上限：80 条 / 单条 200 字，超出淘汰最旧的未固定条目。去重按「忽略空白与常见标点」比较。
+- **两个开关，语义分开，不要合并**：`enabled` = 自动学习（是否从新对话提炼）、`inject` = 对话中注入（回答是否带记忆）。
+  关掉学习仍可注入已有记忆，反之亦然。合并会逼用户二选一。
+  - `inject` 的入口在**输入框工具栏**（回形针右侧的灯泡按钮，开启时主色高亮），点一下即切、状态存服务端（换设备一致）。
+  - `enabled` 的入口在 `/memory` 页面顶部的「自动学习」开关。
+  - 轻量读取用 `GET /c/memory/state`（只返回两个布尔），不要为了一个按钮拉整份记忆。
+- **记忆严格按用户隔离**：所有 `dal*` 都带 `user_id`，改/删用 `WHERE id = ? AND user_id = ?`；
+  `TestUserIsolation` 覆盖读、写、改、删、注入、开关六条路径。串号等于把别人的生活细节说给他听。
 - 提示词顺序：`systemPrompt + boundaryPrompt + memoryPrompt + skillPrompt`。
   记忆用「你记得的他」渲染，并明确要求**不要生硬复述、不要说「根据我的记忆」**。
 - **坑**：`Memory` 只加进 `chat.Config` 没加进 `apis.Deps`，接口会一直返回「0 条 / 未启用」，
@@ -463,6 +470,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 在容器里用 `127.0.0.1:9824` 连 deepapps | 连到 deeptalk 自己，工具全部失败且报错莫名 | 用 `host.docker.internal`，compose 加 `extra_hosts: host-gateway` |
 | `app_deploy` 的调用超时按普通工具设成 30 秒 | 部署没完就判超时，用户看到失败但容器其实起来了 | 调用超时 ≥300 秒；握手超时单独设 5 秒 |
 | 把 deepapps 的 `success=false` 当成工具异常 | 模型自己编失败原因，用户被误导 | 它是正常返回，原样转述 `log_tail` |
+| 记忆开关合并成一个 | 用户想「继续学但这条别带记忆」时无解，只能二选一 | `enabled`（自动学习）与 `inject`（对话注入）分开，两个入口各自独立 |
 | 文档附件同时塞进 `image_url` | 把 base64 的 MD/PDF 当图片喂给视觉模型，白烧 token 还可能报错 | `injectImages` 按 `Info.Kind == "image"` 过滤，文档只走 `injectDocuments` |
 | 拖拽遮罩用 `dragleave` 直接关闭 | 鼠标划过子元素就闪一下，体验很脏 | 用 `dragDepth` 计数，归零才关 |
 | nginx 给应用响应 `add_header Access-Control-Allow-Origin` | 网关自己也发一份，两个 ACAO 浏览器直接判 CORS 失败（`200` 但 `CORS error`） | 先 `proxy_hide_header Access-Control-Allow-Origin;` 屏蔽上游的，再 add_header，保证只有一份 |

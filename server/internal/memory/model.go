@@ -52,8 +52,12 @@ type Memory struct {
 type Profile struct {
 	ID     uint `gorm:"primaryKey"`
 	UserID uint `gorm:"uniqueIndex;not null"`
-	// Enabled 关闭后不再自动学习，已有记忆保留但不再注入
-	Enabled   bool      `gorm:"not null;default:true"`
+	// Enabled 控制「自动学习」：关闭后不再从新对话里提炼，已有记忆保留
+	Enabled bool `gorm:"not null;default:true"`
+	// Inject 控制「对话中注入」：关闭后小橘不会带记忆回答，但记忆本身不删。
+	// 与 Enabled 分开：这两件事用户会分别想关——有人愿意它继续学、只是这轮不想被影响，
+	// 也有人干脆不想让它再记新的。
+	Inject    bool      `gorm:"not null;default:true"`
 	LastRun   time.Time // 上次整理时间，用于限流
 	Dirty     bool      `gorm:"not null;default:false;index"` // 有新对话待整理
 	LastError string    `gorm:"size:255;not null;default:''"`
@@ -119,11 +123,19 @@ func dalProfile(db *gorm.DB, userID uint) (*Profile, error) {
 	if len(rows) > 0 {
 		return &rows[0], nil
 	}
-	row := &Profile{UserID: userID, Enabled: true, CreatedAt: time.Now()}
+	row := &Profile{UserID: userID, Enabled: true, Inject: true, CreatedAt: time.Now()}
 	if err := db.Create(row).Error; err != nil {
 		return nil, err
 	}
 	return row, nil
+}
+
+// dalSetInject 开关「对话中注入」。
+func dalSetInject(db *gorm.DB, userID uint, inject bool) error {
+	if _, err := dalProfile(db, userID); err != nil {
+		return err
+	}
+	return db.Model(&Profile{}).Where("user_id = ?", userID).Update("inject", inject).Error
 }
 
 // dalDirtyUsers 取出待整理的用户（限流与批量上限由调用方控制）。

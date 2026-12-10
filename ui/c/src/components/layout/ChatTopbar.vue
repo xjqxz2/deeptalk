@@ -4,6 +4,7 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Modal } from 'ant-design-vue'
 import {
+  BulbOutlined,
   ApiOutlined,
   AppstoreOutlined,
   ClockCircleOutlined,
@@ -156,6 +157,10 @@ async function logout(): Promise<void> {
             <a-menu-item key="tasks">
               <ClockCircleOutlined />
               定时任务管理
+            </a-menu-item>
+            <a-menu-item key="memory">
+              <BulbOutlined />
+              小橘的记忆
             </a-menu-item>
             <a-menu-item key="store">
               <DatabaseOutlined />

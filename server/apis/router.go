@@ -152,6 +152,7 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 		// 「小橘对你的了解」：查看、纠正、删除、开关
 		memoryController := capi.NewMemoryController(deps.Memory)
 		cGroup.GET("/memory", memoryController.List)
+		cGroup.GET("/memory/state", memoryController.State)
 		cGroup.PUT("/memory/settings", memoryController.Settings)
 		cGroup.PATCH("/memory/:id", memoryController.Update)
 		cGroup.DELETE("/memory/:id", memoryController.Delete)

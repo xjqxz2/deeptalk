@@ -61,24 +61,53 @@ func TestApplyDedup(t *testing.T) {
 	}
 }
 
-// TestDisabledHidesPrompt 关掉自动学习后，记忆不再注入。
-func TestDisabledHidesPrompt(t *testing.T) {
+// TestInjectSwitchHidesPrompt 注入开关关掉后，记忆不再进提示词。
+func TestInjectSwitchHidesPrompt(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
 	_, _ = svc.Apply(ctx, 2, 1, []Additions{{Kind: KindProfile, Text: "养了一只猫"}})
 	if svc.Prompt(ctx, 2) == "" {
-		t.Fatal("开启时应当有内容")
+		t.Fatal("默认应当注入")
 	}
-	if err := svc.SetEnabled(ctx, 2, false); err != nil {
-		t.Fatalf("关闭失败: %v", err)
+	if err := svc.SetInject(ctx, 2, false); err != nil {
+		t.Fatalf("关闭注入失败: %v", err)
 	}
 	if got := svc.Prompt(ctx, 2); got != "" {
-		t.Errorf("关闭后不该注入，实际还有: %s", got)
+		t.Errorf("关闭注入后不该出现在提示词里，实际还有: %s", got)
 	}
-	// 记忆本身保留，重新打开还能看到
+	// 记忆本身保留
 	items, _ := svc.List(ctx, 2)
 	if len(items) != 1 {
-		t.Errorf("关闭不该删数据，实际 %d 条", len(items))
+		t.Errorf("关闭注入不该删数据，实际 %d 条", len(items))
+	}
+	// 重新打开就恢复
+	if err := svc.SetInject(ctx, 2, true); err != nil {
+		t.Fatalf("重新打开失败: %v", err)
+	}
+	if svc.Prompt(ctx, 2) == "" {
+		t.Error("重新打开后应当恢复注入")
+	}
+}
+
+// TestAutoLearnIndependentFromInject 自动学习与注入是两个独立开关。
+//
+// 关掉自动学习只是不再记新的，已有记忆照样注入——用户可能只想停止学习。
+func TestAutoLearnIndependentFromInject(t *testing.T) {
+	svc := newTestService(t)
+	ctx := context.Background()
+	_, _ = svc.Apply(ctx, 7, 1, []Additions{{Kind: KindProfile, Text: "养了一只狗"}})
+	if err := svc.SetEnabled(ctx, 7, false); err != nil {
+		t.Fatalf("关闭自动学习失败: %v", err)
+	}
+	if svc.Prompt(ctx, 7) == "" {
+		t.Error("只关自动学习时，已有记忆仍应注入")
+	}
+	profile, _ := svc.Profile(ctx, 7)
+	if profile.Enabled {
+		t.Error("自动学习没关掉")
+	}
+	if !profile.Inject {
+		t.Error("关自动学习不该顺带关掉注入")
 	}
 }
 
@@ -155,5 +184,85 @@ func TestNilServiceSafe(t *testing.T) {
 	}
 	if _, err := svc.Apply(ctx, 1, 1, []Additions{{Kind: KindOther, Text: "x"}}); err != nil {
 		t.Errorf("nil 服务 Apply 不应报错: %v", err)
+	}
+}
+
+// TestUserIsolation 记忆必须严格按用户隔离。
+//
+// 这是产品红线：两个人的记忆串了，等于把别人的生活细节告诉他。
+// 覆盖读、写、改、删、以及注入提示词的全路径。
+func TestUserIsolation(t *testing.T) {
+	svc := newTestService(t)
+	ctx := context.Background()
+
+	// 甲写了两条，乙写了一条
+	if _, err := svc.Apply(ctx, 1, 1, []Additions{
+		{Kind: KindProfile, Text: "甲：在宁波做后端"},
+		{Kind: KindPrefer, Text: "甲：喜欢简洁"},
+	}); err != nil {
+		t.Fatalf("甲写入失败: %v", err)
+	}
+	if _, err := svc.Apply(ctx, 2, 2, []Additions{
+		{Kind: KindProfile, Text: "乙：在上海做设计"},
+	}); err != nil {
+		t.Fatalf("乙写入失败: %v", err)
+	}
+
+	// 1) 列表各自只看到自己的
+	a, _ := svc.List(ctx, 1)
+	b, _ := svc.List(ctx, 2)
+	if len(a) != 2 || len(b) != 1 {
+		t.Fatalf("条数不对: 甲=%d 乙=%d", len(a), len(b))
+	}
+	for _, item := range b {
+		if strings.Contains(item.Text, "甲") {
+			t.Fatal("乙看到了甲的记忆")
+		}
+	}
+
+	// 2) 提示词只含自己的
+	if p := svc.Prompt(ctx, 1); strings.Contains(p, "乙") {
+		t.Error("甲的提示词里混进了乙的记忆")
+	}
+	if p := svc.Prompt(ctx, 2); strings.Contains(p, "甲") {
+		t.Error("乙的提示词里混进了甲的记忆")
+	}
+
+	// 3) 不能改别人的
+	var bItem Memory
+	bItem = b[0]
+	if err := svc.Update(ctx, 1, bItem.ID, "甲篡改乙的记忆", KindOther); err != nil {
+		t.Fatalf("update 不该报错，但也不该生效: %v", err)
+	}
+	after, _ := svc.List(ctx, 2)
+	if after[0].Text != bItem.Text {
+		t.Error("乙的记忆被甲改掉了")
+	}
+
+	// 4) 不能删别人的
+	if err := svc.Delete(ctx, 1, bItem.ID); err == nil {
+		t.Error("跨用户删除应当返回错误")
+	}
+	if rows, _ := svc.List(ctx, 2); len(rows) != 1 {
+		t.Error("乙的记忆被甲删掉了")
+	}
+
+	// 5) 注入开关互不影响
+	if err := svc.SetInject(ctx, 1, false); err != nil {
+		t.Fatalf("关闭甲的注入失败: %v", err)
+	}
+	p1, _ := svc.Profile(ctx, 1)
+	p2, _ := svc.Profile(ctx, 2)
+	if p1.Inject {
+		t.Error("甲的注入没关掉")
+	}
+	if !p2.Inject {
+		t.Error("关甲的注入把乙也关了")
+	}
+	if svc.Prompt(ctx, 1) != "" {
+		t.Error("甲关闭注入后仍注入了记忆")
+	}
+	if svc.Prompt(ctx, 2) == "" {
+		t.Error("乙不该受影响")
 	}
 }
