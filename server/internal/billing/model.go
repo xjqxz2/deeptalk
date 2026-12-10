@@ -16,10 +16,12 @@ import (
 
 // 套餐编码：与 user.Plan 保持一致。
 const (
-	PlanFree     = "free"
-	PlanPro      = "pro"
-	PlanTeam     = "team"
-	PlanUltimate = "ultimate"
+	// PlanUnlimited 无限版：所有上限为 0（0 在 Check 中表示不限制）
+	PlanUnlimited = "unlimited"
+	PlanFree      = "free"
+	PlanPro       = "pro"
+	PlanTeam      = "team"
+	PlanUltimate  = "ultimate"
 )
 
 // 滚动窗口。
@@ -68,6 +70,11 @@ func Migrate(db *gorm.DB) error {
 		{Code: PlanFree, Name: "免费版", Description: "体验对话与联网搜索", SpendLimitCents: 100, LimitShort: 50, LimitWeek: 100, LimitMonth: 200, Enabled: true, SortOrder: 10},
 		{Code: PlanPro, Name: "专业版", Description: "更高频率与更长对话", SpendLimitCents: 1000, LimitShort: 150, LimitWeek: 400, LimitMonth: 1000, Enabled: true, SortOrder: 20},
 		{Code: PlanUltimate, Name: "旗舰版", Description: "重度使用、几乎无感限流", SpendLimitCents: 5000, LimitShort: 400, LimitWeek: 2100, LimitMonth: 5000, Enabled: true, SortOrder: 30},
+		// 无限版：四项上限全部为 0。Check 里只有 limit > 0 才拦截，
+		// 所以 0 表示真正不限，而不是「额度为零」。
+		// 这个套餐必须落库：users.plan 存的编码要能在 plans 里查到，
+		// 否则 PlanByCode 会回退免费版，把「无限版」变成 200 次/月。
+		{Code: PlanUnlimited, Name: "无限版", Description: "不限制使用次数与花费", SpendLimitCents: 0, LimitShort: 0, LimitWeek: 0, LimitMonth: 0, Enabled: true, SortOrder: 40},
 	}
 	for _, plan := range defaults {
 		var count int64

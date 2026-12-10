@@ -4,8 +4,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// PlanRequest 是切换用户套餐的请求。
+//
+// 这里**不再用 oneof 硬编码套餐编码**：曾经写成 free/pro/team/unlimited，
+// 而 plans 表里是 free/pro/ultimate，两边漂移导致「旗舰版」选不了、
+// 「team/unlimited」能存进去却查不到。编码是否合法统一由 plans 表校验。
 type PlanRequest struct {
-	Plan string `json:"plan" binding:"required,oneof=free pro team unlimited"` // free / pro / team / unlimited
+	Plan string `json:"plan" binding:"required,max=32,alphanum"` // 套餐编码，必须存在于 plans 表
 }
 
 // Bind 绑定套餐请求。

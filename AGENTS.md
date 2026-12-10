@@ -410,6 +410,17 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 
 后台「生成超时」（10–300s，生产 180）是**空闲超时**：只要流里有数据（含 `: keep-alive` 注释行）就重置计时，连续 N 秒没有任何字节才中止。不要把它改回「首字节超时」。
 
+### 7.7.1 套餐（plans）与「无限版」
+
+- **套餐以 `plans` 表为唯一真相**：`free / pro / ultimate / unlimited`。`users.plan` 存的就是 `plans.code`。
+- **`limit = 0` 表示不限**：`billing.Check` 里只有 `limit > 0` 才拦截，`SpendLimitCents > 0` 同理。
+  所以「无限版」是四条上限全 0，而不是一个特殊分支。
+- **坑（真实故障）**：`users.plan` 曾有 `unlimited`，但 `plans` 表只种了 `free/pro/ultimate`，
+  `PlanByCode` 找不到就**静默回退免费版**，于是「无限版」被套上 200 次/月，用户聊到第 237 次直接被拒。
+  现在：① `unlimited` 落库；② 回退时 `slog.Warn` 留痕；③ 切套餐用 `PlanExists` 校验编码真实存在。
+- **不要用 `oneof` 硬编码套餐编码**（历史 bug：`oneof=free pro team unlimited` 与表里的
+  `free pro ultimate` 漂移，导致「旗舰版」选不了、`team/unlimited` 存进去却查不到）。
+
 ### 7.7 计费
 
 `billing.CostMilliCentsCached(input, cached, output, priceInput, priceCached, priceOutput)`，单价为**元 / 百万 token**，内部单位 1 元 = 100000 milli-cents。缓存命中的 token 单独计价，三家上游字段不同：`prompt_cache_hit_tokens`、`prompt_tokens_details.cached_tokens`、`input_tokens_details.cached_tokens`、`cache_read_input_tokens`。
@@ -494,6 +505,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 640px 以下只做顶栏图标入口 | 手机上图标被 `display:none`，用户没有入口 | 头像菜单也放一项「应用面板」 |
 | 把 `Store` 同时塞进 `chat.Config` 和 `Deps` 时只改了一处 | chat 拿到 nil 工具报「未启用」，或 router 拿到 nil 直接 panic（`Service.List(0x0)`） | 两个字面量都要有；nil 指针 panic 的栈会直接指到 `internal/store.(*Service)` |
 | 定时任务只在专用会话里跑，结果不回原对话 | 用户在原对话看不到执行痕迹，以为任务没生效 | 每轮结束 `DeliverResult` 往原会话追加一条带标识的助手消息 |
+| 套餐编码用 `oneof` 硬编码，与 `plans` 表漂移 | 「旗舰版」选不了；`team/unlimited` 能存进库但查不到，计费静默回退免费版 | 套餐以表为准，切套餐用 `PlanExists` 校验；`limit=0` 表示不限 |
+| 生成前失败（额度/模型/合规/附件）只 `return` 不推事件 | 前端收不到 `done`/`error`，显示「网络中断」并无限重连，用户永远等不到答案 | Stream 失败必须 `publish("error", …)` + `publish("done", {status:"error"})`，文案由 `chat.StreamErrorText` 收敛 |
 | 完成条件判定失败当成「已完成」 | 一次上游抖动就把任务永久终止 | 判定失败按未完成处理，下轮继续判 |
 
 ---

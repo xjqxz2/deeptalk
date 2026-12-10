@@ -160,6 +160,19 @@ func (h *UserController) UpdatePlan(c *gin.Context) {
 		responses.Fail(c, responses.CodeInvalidArgument, "套餐不合法")
 		return
 	}
+	// 只接受 plans 表里真实存在的编码：查不到的编码会让计费静默回退到免费版，
+	// 用户看到的就是「明明是无限版却被限流」。
+	if h.billing != nil {
+		ok, err := h.billing.PlanExists(c.Request.Context(), req.Plan)
+		if err != nil {
+			responses.Fail(c, responses.CodeInternal, "套餐校验失败")
+			return
+		}
+		if !ok {
+			responses.Fail(c, responses.CodeInvalidArgument, "套餐不存在："+req.Plan)
+			return
+		}
+	}
 	u, err := h.users.UpdatePlan(c.Request.Context(), id, req.Plan)
 	if err != nil {
 		responses.FromError(c, err)

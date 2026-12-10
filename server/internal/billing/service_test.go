@@ -138,6 +138,8 @@ func TestMigrateSeedsDefaults(t *testing.T) {
 		PlanFree:     {100, 50, 100, 200},
 		PlanPro:      {1000, 150, 400, 1000},
 		PlanUltimate: {5000, 400, 2100, 5000},
+		// 无限版四项全 0：Check 里只有 limit > 0 才拦截，0 表示真正不限
+		PlanUnlimited: {0, 0, 0, 0},
 	}
 	if len(plans) != len(want) {
 		t.Fatalf("plans = %d, want %d", len(plans), len(want))

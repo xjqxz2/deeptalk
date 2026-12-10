@@ -128,6 +128,19 @@ async function onCopy(): Promise<void> {
   }, 1400)
 }
 
+/** 用户消息的复制状态；与助手消息分开，避免两条消息同时显示「已复制」。 */
+const copiedUser = ref(false)
+
+/** 复制用户自己发出的内容。 */
+async function onCopyUser(): Promise<void> {
+  const ok = await copyText(props.message.content)
+  if (!ok) return
+  copiedUser.value = true
+  window.setTimeout(() => {
+    copiedUser.value = false
+  }, 1400)
+}
+
 /** 切换赞 / 踩，已选中的再次点击取消。 */
 function onFeedback(rating: 'up' | 'down'): void {
   emit('feedback', rating)
@@ -161,6 +174,18 @@ watch(html, () => {
       <div class="user-time">
         <span v-if="message.status === 'queued'" class="interject-pending">排队中，本轮结束后处理 · </span>
         {{ formatTime(message.created_at) }}
+        <!-- 自己发的消息也能一键复制：常用在把同一段话再发给别人或另开一轮 -->
+        <button
+          v-if="message.content"
+          type="button"
+          class="user-copy"
+          :title="copiedUser ? '已复制' : '复制这条消息'"
+          :aria-label="copiedUser ? '已复制' : '复制这条消息'"
+          @click="onCopyUser"
+        >
+          <CheckOutlined v-if="copiedUser" />
+          <CopyOutlined v-else />
+        </button>
       </div>
     </template>
 
@@ -325,9 +350,43 @@ watch(html, () => {
 }
 
 .user-time {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
   color: var(--dt-text-faint);
   font-size: 10px;
   padding-right: 4px;
+}
+
+/* 复制按钮平时很淡，悬停整条消息才明显，避免干扰阅读 */
+.user-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dt-text-faint);
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.message:hover .user-copy,
+.user-copy:focus-visible {
+  opacity: 1;
+}
+
+.user-copy:hover {
+  color: var(--dt-brand);
+}
+
+/* 触屏没有 hover：按钮必须一直可见，否则手机上永远点不到 */
+@media (hover: none) {
+  .user-copy {
+    opacity: 1;
+  }
 }
 
 .message.assistant {

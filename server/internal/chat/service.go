@@ -3003,3 +3003,28 @@ func (s *Service) memoryPrompt(ctx context.Context, userID uint) string {
 	}
 	return s.memory.Prompt(ctx, userID)
 }
+
+// StreamErrorText 把生成前的失败原因收敛成一句能给人看的话。
+//
+// 这些错误发生在**保存用户消息之前**（额度、模型、合规、附件），
+// 调用方必须把原因推给前端：否则客户端只会看到流被关闭，
+// 误判成「网络中断」并无限重连，用户永远等不到答案。
+func StreamErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	var limit *billing.LimitError
+	if errors.As(err, &limit) {
+		return limit.Error()
+	}
+	switch {
+	case errors.Is(err, ErrQuotaExceeded):
+		return "本月额度已用完，请稍后再试或升级套餐"
+	case errors.Is(err, ErrNoModel):
+		return "当前没有可用的模型，请联系管理员配置"
+	case errors.Is(err, ErrBusy):
+		return "上一条回答还在生成中，请稍候"
+	}
+	// 其他错误可能是内部细节，只给通用提示，具体原因写日志
+	return "生成失败了，请稍后再试"
+}

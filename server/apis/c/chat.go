@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -337,7 +338,15 @@ func (h *ChatController) generate(ctx context.Context, run *streamRun, key strin
 			}
 			if ctx.Err() != nil {
 				_ = publish("error", gin.H{"message": "生成已停止"})
+				_ = publish("done", gin.H{"status": "stopped"})
+				return
 			}
+			// 关键：生成前的失败（额度、模型、合规、附件）不推任何事件时，
+			// 前端收不到 done 也收不到 error，只会当成断网无限重连。
+			// 这里必须把原因明确告诉前端。
+			slog.Warn("generation rejected", "conversation_id", conversationID, "error", err)
+			_ = publish("error", gin.H{"code": 3001, "message": chat.StreamErrorText(err)})
+			_ = publish("done", gin.H{"status": "error"})
 			return
 		}
 		// 生成期间用户可能插了话：当前轮结束后接着处理，不打断连接

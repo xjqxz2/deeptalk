@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"gorm.io/gorm"
@@ -80,11 +81,30 @@ func (s *Service) PlanByCode(ctx context.Context, code string) (Plan, error) {
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return Plan{}, err
 	}
+	// 静默回退会掩盖配置错误：曾经 users.plan="unlimited" 在 plans 表里不存在，
+	// 于是「无限版」被悄悄套上免费版额度，用户只看到莫名其妙的限额。
+	// 这里保留回退（宁可限流，也不能放开），但必须留下日志。
+	slog.Warn("billing: 套餐编码不存在，回退免费版", "code", code, "fallback", PlanFree)
 	fallback, err := dalFindPlanByCode(ctx, s.db, PlanFree)
 	if err != nil {
 		return Plan{}, ErrPlanNotFound
 	}
 	return *fallback, nil
+}
+
+// PlanExists 判断套餐编码是否真实存在。
+//
+// 与 PlanByCode 的区别：不做免费版回退。切换套餐时必须用它校验，
+// 否则会把用户设成一个查不到的编码，之后所有限额都变成免费版的。
+func (s *Service) PlanExists(ctx context.Context, code string) (bool, error) {
+	_, err := dalFindPlanByCode(ctx, s.db, code)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Snapshot 统计用户当前窗口内的花费与请求次数。
