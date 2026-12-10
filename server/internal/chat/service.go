@@ -2929,3 +2929,27 @@ func (s *Service) PurgeUser(ctx context.Context, userID uint) error {
 		return nil
 	})
 }
+
+// FindConversation 取会话（带归属校验），供通知等外部场景使用。
+func (s *Service) FindConversation(ctx context.Context, userID, conversationID uint) (*Conversation, error) {
+	return dalFindConversation(ctx, s.db, userID, conversationID)
+}
+
+// LatestAssistantMessage 取会话里最后一条助手消息；没有时返回 nil, nil。
+// 用于通知正文——通知里要显示「小橘说了什么」的开头。
+func (s *Service) LatestAssistantMessage(ctx context.Context, userID, conversationID uint) (*Message, error) {
+	if _, err := dalFindConversation(ctx, s.db, userID, conversationID); err != nil {
+		return nil, err
+	}
+	var rows []Message
+	err := s.db.WithContext(ctx).
+		Where("conversation_id = ? AND role = ?", conversationID, RoleAssistant).
+		Order("id DESC").Limit(1).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	return &rows[0], nil
+}

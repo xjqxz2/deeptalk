@@ -18,6 +18,7 @@ import (
 	"deeptalk/internal/memo"
 	"deeptalk/internal/personal"
 	"deeptalk/internal/provider"
+	"deeptalk/internal/push"
 	"deeptalk/internal/schedule"
 	"deeptalk/internal/security"
 	"deeptalk/internal/setting"
@@ -55,6 +56,8 @@ type Deps struct {
 	Schedules   *schedule.Service   // 定时任务
 	Store       *store.Service      // 用户私有存储
 	Apps        capi.AppLister      // 应用容器管理器（deepapps）；nil 表示未启用
+	Push        *push.Service       // Web Push；nil 表示未启用
+	Presence    *push.Presence      // 用户可见性（决定要不要发通知）
 }
 
 // NewRouter 装配全部路由、中间件与静态资源。
@@ -81,7 +84,7 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 	admin := middleware.AdminOnly()
 
 	authController := capi.NewAuthController(deps.Users, deps.Providers, deps.Settings, cfg.Auth, cfg.WebSearchEnabled, deps.WeChat, signVerifier, deps.Billing)
-	chatController := capi.NewChatController(deps.Chats)
+	chatController := capi.NewChatController(deps.Chats, deps.Push, deps.Presence)
 	wsController := capi.NewWSController(deps.Chats, deps.Users, cfg.Auth)
 	memoController := capi.NewMemoController(deps.Memos)
 	personalController := capi.NewPersonalController(deps.Personal)
@@ -144,6 +147,12 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 		cGroup.DELETE("/store/entry", storeController.Delete)
 
 		// 应用列表：数据来自 deepapps 的 app_list，deeptalk 只做投影不落库
+		// Web Push：订阅、退订、可见性上报
+		pushController := capi.NewPushController(deps.Push, deps.Presence)
+		cGroup.GET("/push/config", pushController.Config)
+		cGroup.POST("/push/subscribe", pushController.Subscribe)
+		cGroup.DELETE("/push/unsubscribe", pushController.Unsubscribe)
+		cGroup.POST("/push/presence", pushController.Presence)
 		cGroup.GET("/apps", appsController.List)
 		// 应用的改名 / 删除 / 停启：面板右键菜单用。
 		// 改名只改小橘里的显示名（deepapps 没有改名能力）。

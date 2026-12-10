@@ -3,9 +3,16 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
-import { LockOutlined, LogoutOutlined } from '@ant-design/icons-vue'
+import { BellOutlined, LockOutlined, LogoutOutlined } from '@ant-design/icons-vue'
 import { ApiError, ROLE_LABELS, planLabel } from '@deeptalk/shared'
 import { changePassword } from '@/services/auth'
+import {
+  checkSupport,
+  fetchPushConfig,
+  permissionState,
+  subscribe as subscribePush,
+  unsubscribe as unsubscribePush,
+} from '@/services/push'
 import { useUserStore } from '@/stores/user'
 import { useChatStore } from '@/stores/chat'
 
@@ -26,6 +33,87 @@ const user = computed(() => userStore.user)
 function close(): void {
   open.value = false
 }
+
+
+/** 完成通知：能力检测、当前状态与开关。 */
+const noticeOn = ref(false)
+const noticeBusy = ref(false)
+const noticeReason = ref('')
+const noticeSupported = computed(() => checkSupport().ok)
+
+/** 一句话说明现在是什么状态，以及为什么不能开。 */
+const noticeText = computed(() => {
+  if (!noticeSupported.value) {
+    const support = checkSupport()
+    return support.ok ? '不可用' : support.reason
+  }
+  const permission = permissionState()
+  if (permission === 'denied') return '已被系统拒绝'
+  return noticeOn.value ? '已开启' : '未开启'
+})
+
+/** 需要额外说明的条件（比如 iOS 必须从主屏启动）。 */
+const noticeHint = computed(() => {
+  const permission = permissionState()
+  if (noticeSupported.value && permission === 'denied') {
+    return '在系统设置里重新允许通知后再试；iOS 需要「设置 → 通知 → 小橘」。'
+  }
+  if (!noticeSupported.value && noticeReason.value) return noticeReason.value
+  return ''
+})
+
+/** 打开弹窗时同步一次服务端的订阅状态。 */
+async function syncNotice(): Promise<void> {
+  const support = checkSupport()
+  if (!support.ok) {
+    noticeReason.value = support.reason
+    noticeOn.value = false
+    return
+  }
+  try {
+    const config = await fetchPushConfig()
+    noticeOn.value = Boolean(config.subscribed) && config.enabled
+    if (!config.enabled) noticeReason.value = '服务端未启用通知'
+  } catch {
+    // 拿不到就当没开，不打扰用户
+    noticeOn.value = false
+  }
+}
+
+/**
+ * 切换开关。
+ * 申请权限必须发生在这次点击的调用栈里（iOS 只在用户手势中弹窗），
+ * 所以这里不能先 await 别的东西再 requestPermission。
+ */
+async function onNoticeToggle(checked: boolean | string | number): Promise<void> {
+  const next = Boolean(checked)
+  noticeBusy.value = true
+  try {
+    if (next) {
+      const result = await subscribePush()
+      if (!result.ok) {
+        noticeOn.value = false
+        message.warning(result.reason ?? '无法开启通知')
+        return
+      }
+      noticeOn.value = true
+      message.success('完成通知已开启')
+    } else {
+      await unsubscribePush()
+      noticeOn.value = false
+      message.success('已关闭完成通知')
+    }
+  } catch (err) {
+    noticeOn.value = !next
+    message.error(err instanceof Error ? err.message : '操作失败，请重试')
+  } finally {
+    noticeBusy.value = false
+  }
+}
+
+watch(open, (value) => {
+  if (value) void syncNotice()
+})
 
 watch(open, (value) => {
   if (!value) {
@@ -107,6 +195,25 @@ async function logout(): Promise<void> {
       </div>
 
       <div class="section-title">
+        <BellOutlined />
+        完成通知
+      </div>
+      <p class="section-hint">
+        回答生成完成时，如果小橘不在前台，就发一条系统通知。
+      </p>
+      <div class="notice-row">
+        <a-switch
+          :checked="noticeOn"
+          :loading="noticeBusy"
+          :disabled="!noticeSupported"
+          aria-label="开启完成通知"
+          @change="onNoticeToggle"
+        />
+        <span class="notice-text">{{ noticeText }}</span>
+      </div>
+      <p v-if="noticeHint" class="section-hint notice-hint">{{ noticeHint }}</p>
+
+      <div class="section-title">
         <LockOutlined />
         修改密码
       </div>
@@ -137,6 +244,24 @@ async function logout(): Promise<void> {
 </template>
 
 <style scoped>
+/* 完成通知：一个开关 + 一句状态，说清现在能不能收到 */
+.notice-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 2px;
+}
+
+.notice-text {
+  color: var(--dt-text);
+  font-size: 13px;
+}
+
+.notice-hint {
+  margin-top: 6px;
+  color: var(--dt-text-muted);
+}
+
 .account {
   display: flex;
   flex-direction: column;

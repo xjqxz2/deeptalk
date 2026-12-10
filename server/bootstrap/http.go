@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"deeptalk/apis"
@@ -18,6 +19,7 @@ import (
 	"deeptalk/internal/memo"
 	"deeptalk/internal/personal"
 	"deeptalk/internal/provider"
+	"deeptalk/internal/push"
 	"deeptalk/internal/schedule"
 	"deeptalk/internal/search"
 	"deeptalk/internal/setting"
@@ -104,6 +106,18 @@ func (a *App) startHTTP(ctx context.Context) error {
 		RequireBind: cfg.WeChat.Security.RequireBind,
 	}, a.WeChat, users, a.Log)
 
+	// Web Push：VAPID 私钥用 DEEPTALK_SECRET 加密存库，换了密钥所有已订阅设备都会失效。
+	// subject 用站点地址，推送服务出问题时靠它联系运维。
+	if a.Presence == nil {
+		a.Presence = push.NewPresence()
+	}
+	if a.Push == nil {
+		a.Push = push.NewService(a.DB, push.Config{
+			Secret:  cfg.Security.Secret,
+			Subject: "https://" + strings.TrimPrefix(strings.TrimPrefix(cfg.App.BaseURL, "https://"), "http://"),
+		}, a.Log)
+	}
+
 	billingService := billing.NewService(a.DB)
 	memos := memo.NewService(a.DB)
 	userStore := store.NewService(a.DB, cfg.Security.Secret)
@@ -158,6 +172,8 @@ func (a *App) startHTTP(ctx context.Context) error {
 		Memos:       memos,
 		Personal:    personalService,
 		Schedules:   scheduleService,
+		Push:        a.Push,
+		Presence:    a.Presence,
 		Store:       userStore,
 		Apps:        a.DeepApps,
 	}, a.Log)

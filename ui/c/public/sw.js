@@ -151,3 +151,64 @@ self.addEventListener('fetch', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting()
 })
+
+/**
+ * Web Push：服务端在对话生成完成、但用户不在前台时推一条通知。
+ *
+ * iOS 的硬性限制：
+ * - 只能在「添加到主屏幕」的 PWA 里收到，Safari 标签页没有推送能力；
+ * - 不支持 `new Notification()`，必须用 `registration.showNotification()`；
+ * - Safari 规定推送到达后**必须立刻显示通知**，否则会撤销推送权限。
+ *   所以这里任何异常都要兜底成一条最简通知，不能让 push 事件静默结束。
+ */
+self.addEventListener('push', (event) => {
+  let payload = {}
+  try {
+    payload = event.data ? event.data.json() : {}
+  } catch {
+    // 负载不是 JSON（或为空）：用默认文案，绝不静默丢弃
+    payload = {}
+  }
+  const title = typeof payload.title === 'string' && payload.title ? payload.title : '小橘'
+  const options = {
+    body: typeof payload.body === 'string' ? payload.body : '回答已完成',
+    icon: payload.icon || '/icons/icon-192.png',
+    badge: '/icons/favicon-64.png',
+    // 同一个会话用同一个 tag：连推多条只会保留最新一条，不会堆一屏
+    tag: payload.tag || 'deeptalk',
+    renotify: true,
+    data: { url: payload.url || '/' },
+  }
+  event.waitUntil(
+    self.registration.showNotification(title, options).catch(async () => {
+      // showNotification 失败时至少尝试一次最简形式，避免 Safari 判定「收到推送但没显示」
+      await self.registration.showNotification(title, { body: options.body, tag: options.tag })
+    }),
+  )
+})
+
+/** 点通知：已经开着就聚焦并跳转，没开就开一个新窗口。 */
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const target = (event.notification.data && event.notification.data.url) || '/'
+  event.waitUntil(
+    (async () => {
+      const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      for (const client of all) {
+        if ('focus' in client) {
+          await client.focus()
+          // 已经在应用里就让它跳到对应会话，而不是重新加载整页
+          if ('navigate' in client) {
+            try {
+              await client.navigate(target)
+            } catch {
+              // 某些浏览器不允许 SW 导航已有窗口，忽略即可（用户已经在前台）
+            }
+          }
+          return
+        }
+      }
+      if (self.clients.openWindow) await self.clients.openWindow(target)
+    })(),
+  )
+})

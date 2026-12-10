@@ -42,6 +42,13 @@ func Signature(verifier *security.Verifier, mode string, log *slog.Logger) gin.H
 			c.Next()
 			return
 		}
+		// 可见性上报用 navigator.sendBeacon 发：页面切后台时立刻被挂起，
+		// 只有 beacon 保证发得出去，而它算不了 HMAC。该端点只记录「在不在前台」，
+		// 仍然要求登录态，且不影响任何数据。
+		if strings.HasSuffix(c.Request.URL.Path, "/push/presence") {
+			c.Next()
+			return
+		}
 		// 文件上传走 multipart，整体哈希代价过高，且已被会话与大小限制保护
 		if strings.HasPrefix(c.GetHeader("Content-Type"), "multipart/form-data") {
 			c.Next()

@@ -248,6 +248,21 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 边界必须**生成前**约束，不靠后置审核——生成完再拦，用户已经看到内容了。
 - 改动这条提示词要同步 `internal/chat/boundary_test.go`（逐条断言关键条款，并走 `buildHistoryFor` 验证真的注入）。
 
+### 7.2.7.2 完成通知（Web Push）
+
+- 目标：**生成结束但用户不在前台**时推一条系统通知；在前台不打扰。
+- **必须服务端推**：iOS 会挂起后台页面的 JS，前端算出来的「生成完了」在用户切走后根本不会执行。iOS 16.4+ 的 PWA 只支持标准 Web Push，且**不支持 `new Notification()`**，通知只能由 Service Worker 的 `registration.showNotification()` 显示。
+- iOS 硬性前提（缺一条就永远收不到，且**不报错**）：① iOS 16.4+；② **必须「添加到主屏幕」并从主屏图标启动**（Safari 标签页里连 `PushManager` 都不存在）；③ 权限必须由**用户手势**触发；④ HTTPS。manifest 的 `display: standalone` 与 192/512 PNG 图标是前提，已有配置不要改掉。
+- Safari 规定**推送到达必须立刻显示通知**，否则撤销推送权限——`push` 事件里任何异常都要兜底成一条最简通知，不能静默结束。
+- 模块 `internal/push`：`keys`（VAPID 密钥，单行）+ `subscriptions`（按用户，endpoint 唯一）。私钥用 `provider.EncryptAPIKey` 加密存库；**参数顺序是 `(secret, plain)`**，传反会在推送时才炸（踩过，有回归测试）。
+- VAPID 密钥**必须持久化**：换密钥等于所有已订阅设备失效。`subject` 用站点 https 地址，格式不合法 VAPID 签名会被拒。
+- 接口：`GET /c/push/config`（公钥 + 是否已订阅，未启用时 `enabled=false` 且**永远 200**）、`POST /c/push/subscribe`、`DELETE /c/push/unsubscribe?endpoint=`（**端点走查询参数**，因为共享 `del()` 不带 body，且 query 也参与签名）、`POST /c/push/presence`。
+- `/push/presence` 在**签名中间件里豁免**：它由 `navigator.sendBeacon` 发送（切后台时只有 beacon 发得出去），beacon 算不了 HMAC。该端点只记录可见性、仍要求登录态。
+- **判断「不在前台」以客户端上报为准**，不要用「有没有 SSE 订阅者」：手机切后台后连接可能仍挂着，服务端照样有订阅者，但用户看不到。`hasSubscribers()==false` 只作可见性丢失时的兜底。
+- presence 标记有 **30 分钟 TTL**，否则用户切走一次没回来会一直收到通知。
+- 通知内容：标题用会话标题，正文取最后一条助手消息前 60 字，`tag` 用 `conv-<id>` 避免堆一屏；点击通知聚焦已有窗口并导航到该会话。
+- 推送失败只记日志；推送服务返回 **404/410** 说明订阅失效（卸载了 PWA），就地清理，别一直重试。
+
 ### 7.2.8 流式事件负载
 
 - SSE 每个事件的负载都是 `internal/chat/events.go` 里的**结构体**（`DeltaPayload`、`MetaPayload`、`UsagePayload` 等），不再用 `map[string]any`：字段名写错能在编译期发现，编码分配也从 6 allocs 降到 1 alloc。

@@ -12,6 +12,7 @@ import (
 
 	"deeptalk/internal/deepapps"
 	"deeptalk/internal/mcp"
+	"deeptalk/internal/push"
 	"deeptalk/internal/wechat"
 
 	"gorm.io/gorm"
@@ -25,6 +26,8 @@ type App struct {
 	MCP         *mcp.Client       // MCP client（Obscura 浏览器）；未启用或启动失败时为 nil
 	SSHMCP      *mcp.Client       // SSH MCP client；未启用或启动失败时为 nil
 	DeepApps    *deepapps.Service // 应用容器管理器（deepapps）客户端；未启用时为 nil
+	Push        *push.Service     // Web Push（PWA 后台通知）
+	Presence    *push.Presence    // 用户可见性，决定生成完成后要不要发通知
 	WeChat      *wechat.Manager   // 小程序 access_token 管理器；未配置凭据时为 nil
 	dbLogCloser io.Closer         // SQL 日志文件（按天滚动）
 	server      *httpServer       // HTTP 设备

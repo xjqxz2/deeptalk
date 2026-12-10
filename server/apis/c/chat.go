@@ -13,6 +13,7 @@ import (
 	"deeptalk/apis/requests"
 	"deeptalk/apis/responses"
 	"deeptalk/internal/chat"
+	"deeptalk/internal/push"
 
 	"github.com/gin-gonic/gin"
 )
@@ -21,11 +22,14 @@ import (
 type ChatController struct {
 	chats *chat.Service // 会话能力
 	hub   *streamHub    // SSE 断线续传缓冲
+	// push / presence 负责「生成完了但用户不在前台」时的通知；可为 nil
+	push     *push.Service
+	presence *push.Presence
 }
 
 // NewChatController 创建 C 端会话控制器。
-func NewChatController(chats *chat.Service) *ChatController {
-	return &ChatController{chats: chats, hub: newStreamHub()}
+func NewChatController(chats *chat.Service, pushSvc *push.Service, presence *push.Presence) *ChatController {
+	return &ChatController{chats: chats, hub: newStreamHub(), push: pushSvc, presence: presence}
 }
 
 // List 返回当前用户的会话列表，支持标题搜索。
@@ -309,8 +313,14 @@ func (h *ChatController) generate(ctx context.Context, run *streamRun, key strin
 		return nil
 	}
 	defer func() {
+		// 通知要在 finish 之前判断可见性：finish 会把订阅者全部清掉，
+		// 之后再问「有没有人在看」永远是没有。
+		hidden := h.shouldNotify(run, userID)
 		run.finish()
 		h.hub.removeAfter(key, run, streamRunTTL)
+		if hidden {
+			h.notifyDone(ctx, userID, conversationID)
+		}
 	}()
 	// 没有连接监听时也继续生成：跑完会照常落库，用户下次进入会话就能看到完整回答。
 	// 上游空闲超时（180s 无数据）与工具轮数上限已经能兜住异常情况。
@@ -424,4 +434,63 @@ func toUIAction(action *requests.UIActionRequest) *chat.UIActionInput {
 		return nil
 	}
 	return &chat.UIActionInput{Name: action.Name, Context: action.Context}
+}
+
+// shouldNotify 判断这一轮跑完时要不要发通知。
+//
+// 以客户端上报的可见性为主：手机切后台后 SSE 连接可能还挂着（服务端仍有订阅者），
+// 但用户实际看不到，这正是需要通知的场景。
+// 没有订阅者时也算「不在看」，作为可见性上报丢失时的兜底。
+func (h *ChatController) shouldNotify(run *streamRun, userID uint) bool {
+	if h.push == nil {
+		return false
+	}
+	if h.presence != nil && h.presence.Hidden(userID) {
+		return true
+	}
+	return !run.hasSubscribers()
+}
+
+// notifyDone 在对话完成后推送一条通知。
+// 失败只记日志：通知是附加能力，不能影响回复本身。
+func (h *ChatController) notifyDone(ctx context.Context, userID, conversationID uint) {
+	if h.push == nil {
+		return
+	}
+	conv, err := h.chats.FindConversation(ctx, userID, conversationID)
+	if err != nil {
+		return
+	}
+	// 取这条会话最后一条助手消息，用它的开头做通知正文
+	title := strings.TrimSpace(conv.Title)
+	if title == "" {
+		title = "小橘"
+	}
+	body := "回答已完成"
+	if last, msgErr := h.chats.LatestAssistantMessage(ctx, userID, conversationID); msgErr == nil && last != nil {
+		if text := collapseSpace(last.Content); text != "" {
+			body = truncateRunes(text, 60)
+		}
+	}
+	h.push.Notify(ctx, userID, push.Payload{
+		Title: title,
+		Body:  body,
+		URL:   "/chat/" + conv.PublicID,
+		Tag:   "conv-" + conv.PublicID,
+		Icon:  "/icons/icon-192.png",
+	})
+}
+
+// collapseSpace 把正文压成一行：通知里换行会变成空格，先处理省得难看。
+func collapseSpace(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// truncateRunes 按字符截断。
+func truncateRunes(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit]) + "…"
 }
