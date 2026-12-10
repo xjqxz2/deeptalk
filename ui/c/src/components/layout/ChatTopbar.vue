@@ -160,7 +160,7 @@ async function logout(): Promise<void> {
             </a-menu-item>
             <a-menu-item key="memory">
               <BulbOutlined />
-              小橘的记忆
+              小橘对你的了解
             </a-menu-item>
             <a-menu-item key="store">
               <DatabaseOutlined />
