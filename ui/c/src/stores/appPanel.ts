@@ -96,10 +96,19 @@ export const useAppPanelStore = defineStore('appPanel', () => {
   /** 是否有可切换的历史应用。 */
   const hasRecent = computed(() => recent.value.length > 0)
 
-  /** 记住一个应用 ID（去重并置顶），同时持久化。 */
+  /**
+   * 记住一个打开过的应用。
+   *
+   * **顺序必须稳定**：已经存在就不动，新应用追加到末尾。
+   * 早期版本把刚点的应用挪到最前，结果是每点一次标签就整体重排，
+   * 手刚移过去按钮已经跑到别的位置了。
+   */
   function remember(id: string): void {
     if (!APP_ID_PATTERN.test(id)) return
-    const next = [id, ...recent.value.filter((item) => item !== id)].slice(0, MAX_RECENT)
+    if (recent.value.includes(id)) return
+    const next = [...recent.value, id]
+    // 超出上限时丢最早的那个，而不是刚加进来的
+    while (next.length > MAX_RECENT) next.shift()
     recent.value = next
     persist(RECENT_KEY, JSON.stringify(next))
   }

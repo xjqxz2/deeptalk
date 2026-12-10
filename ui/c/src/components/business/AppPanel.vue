@@ -411,51 +411,58 @@ onBeforeUnmount(() => {
 
 .panel-tabs {
   display: flex;
-  gap: 8px;
   align-items: center;
-  padding: 8px 14px;
+  gap: 4px;
+  padding: 6px 12px;
   overflow-x: auto;
   border-bottom: 1px solid var(--dt-line-soft);
   background: var(--dt-bg);
+  scrollbar-width: none;
 }
 
-/* 一个标签 ＝ 应用图标 + 名字 + 关闭按钮 */
+.panel-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* 一个标签 ＝ 图标 + 名字 + 关闭；关闭只在悬停/选中时出现，平时不喧宾夺主 */
 .panel-tab {
   display: flex;
   align-items: center;
   flex: 0 0 auto;
-  max-width: 200px;
-  border: 1px solid var(--dt-line);
-  border-radius: 999px;
-  background: var(--dt-surface);
-  overflow: hidden;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  max-width: 190px;
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .panel-tab:hover {
-  border-color: var(--dt-text-faint);
+  background: var(--dt-hover);
 }
 
 .panel-tab.active {
-  border-color: var(--dt-brand);
-  background: var(--dt-brand-softer);
+  border-color: var(--dt-line);
+  background: var(--dt-surface);
+  box-shadow: var(--dt-shadow-card);
 }
 
 .panel-tab-main {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
-  padding: 4px 4px 4px 8px;
+  height: 100%;
+  padding: 0 2px 0 9px;
   border: 0;
   background: transparent;
-  color: var(--dt-text-secondary);
-  font-size: 12.5px;
+  color: var(--dt-text-muted);
+  font-size: 13px;
   cursor: pointer;
 }
 
 .panel-tab.active .panel-tab-main {
-  color: var(--dt-brand);
+  color: var(--dt-text);
   font-weight: 550;
 }
 
@@ -476,20 +483,28 @@ onBeforeUnmount(() => {
 .panel-tab-close {
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  margin-right: 4px;
+  width: 18px;
+  height: 18px;
+  margin-right: 6px;
   flex: 0 0 auto;
   border: 0;
   border-radius: 50%;
   background: transparent;
   color: var(--dt-text-faint);
-  font-size: 10px;
+  font-size: 9px;
   cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+/* 悬停时才露出来：常驻一排 × 会让整条看起来像工具栏 */
+.panel-tab:hover .panel-tab-close,
+.panel-tab.active .panel-tab-close {
+  opacity: 1;
 }
 
 .panel-tab-close:hover {
-  background: var(--dt-hover);
+  background: var(--dt-line);
   color: var(--dt-text);
 }
 
@@ -500,19 +515,19 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   width: 26px;
   height: 26px;
-  border: 1px dashed var(--dt-line);
-  border-radius: 50%;
+  margin-left: 2px;
+  border: 0;
+  border-radius: 8px;
   background: transparent;
-  color: var(--dt-text-muted);
-  font-size: 12px;
+  color: var(--dt-text-faint);
+  font-size: 11px;
   cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
 .panel-tab-add:hover {
-  border-color: var(--dt-brand);
-  background: var(--dt-brand-softer);
-  color: var(--dt-brand);
+  background: var(--dt-hover);
+  color: var(--dt-text);
 }
 
 
