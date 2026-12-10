@@ -229,6 +229,14 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 视觉口径：外层 `.a2ui-host` **不再画边框和留白**，卡片由 A2UI 的 `Card` 自己表达；嵌套卡片去掉第二层边框，否则「卡中卡」看起来脏。主按钮填充 `--dt-brand`，次按钮描边。
 - 事件 envelope 必须是 `version: "v0.9.1"`、`catalogId: https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json`、`surfaceId` 唯一；**格式不对会让页面卡死**（截图/定位都超时），排查时先核对这三项。
 
+### 7.2.7.1 内容边界（boundaryPrompt）
+
+- 系统提示里**始终**拼接 `boundaryPrompt`（`internal/chat/service.go`），位置在 `systemPrompt` 之后、技能之前，声明「优先级最高」。
+- 覆盖：色情/赌博/毒品、政治敏感与政治人物、国家民族政党军队与国旗国徽、领导人/历史伟人、分裂国家、谣言、以及**做应用时的同口径约束**（不做得损害个人权益或国家利益的应用）。
+- 拒绝方式有明确要求：一两句话礼貌说明、**不复述违规内容、不评判用户本人、不长篇说教**，并给一个可替代方向。拿不准时按稳妥一侧处理，但**不许因此拒绝正常的科普、法律常识、历史事实提问**。
+- 边界必须**生成前**约束，不靠后置审核——生成完再拦，用户已经看到内容了。
+- 改动这条提示词要同步 `internal/chat/boundary_test.go`（逐条断言关键条款，并走 `buildHistoryFor` 验证真的注入）。
+
 ### 7.2.8 流式事件负载
 
 - SSE 每个事件的负载都是 `internal/chat/events.go` 里的**结构体**（`DeltaPayload`、`MetaPayload`、`UsagePayload` 等），不再用 `map[string]any`：字段名写错能在编译期发现，编码分配也从 6 allocs 降到 1 alloc。
