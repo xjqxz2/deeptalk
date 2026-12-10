@@ -104,6 +104,28 @@ export const useAppPanelStore = defineStore('appPanel', () => {
     persist(RECENT_KEY, JSON.stringify(next))
   }
 
+  /**
+   * 取应用的可读名字。列表里没有（还没加载出来或已被删）就退回 ID，
+   * 至少让用户看到能对上的标识，但界面上优先用名字而不是 ID。
+   */
+  function nameOf(id: string): string {
+    const hit = apps.value.find((item) => item.app_id === id)
+    return hit && hit.name ? hit.name : id
+  }
+
+  /** 应用图标地址：每个应用都自带 icon.svg（内置技能强制要求）。 */
+  function iconOf(id: string): string {
+    return `/apps/${id}/icon.svg`
+  }
+
+  /** 从最近列表里移除一个应用（顶部标签的关闭按钮）。 */
+  function forget(id: string): void {
+    recent.value = recent.value.filter((item) => item !== id)
+    persist(RECENT_KEY, JSON.stringify(recent.value))
+    // 关掉的正好是当前应用，就退回列表，避免 iframe 停在一个已移除的项上
+    if (appId.value === id) appId.value = ''
+  }
+
   /** 打开面板并切到指定应用。 */
   function show(id: string): void {
     const trimmed = id.trim()
@@ -174,6 +196,9 @@ export const useAppPanelStore = defineStore('appPanel', () => {
     appsMessage,
     url,
     hasRecent,
+    nameOf,
+    iconOf,
+    forget,
     show,
     close,
     toggle,

@@ -39,13 +39,22 @@ const frameRef = ref<HTMLIFrameElement | null>(null)
 let slowTimer: number | undefined
 
 /** 标题：选中的应用 ID；没选就显示面板名。 */
-const panelTitle = computed(() => (panel.appId ? panel.appId : '应用面板'))
+const panelTitle = computed(() => (panel.appId ? panel.nameOf(panel.appId) : '应用面板'))
 
 /** 当前 iframe 地址；没有选中应用时为空。 */
 const frameSrc = computed(() => panel.url)
 
 /** 记住的应用 ID 列表，用于顶部切换。 */
 const tabs = computed(() => panel.recent)
+
+/**
+ * 图标加载失败时把 img 藏掉，露出容器里的默认图标。
+ * 老应用的 icon.svg 可能不存在，破图比没有图标更难看。
+ */
+function hideIcon(event: Event): void {
+  const img = event.target as HTMLImageElement
+  img.style.display = 'none'
+}
 
 /** 重置加载态并重建 iframe。 */
 function reload(): void {
@@ -220,29 +229,39 @@ onBeforeUnmount(() => {
     </header>
 
     <nav v-if="tabs.length" class="panel-tabs" aria-label="最近应用">
-      <button
-        v-for="id in tabs"
-        :key="id"
-        type="button"
-        class="panel-tab"
-        :class="{ active: id === panel.appId }"
-        :title="id"
-        @click="panel.show(id)"
-      >
-        {{ id }}
-      </button>
+      <div v-for="id in tabs" :key="id" class="panel-tab" :class="{ active: id === panel.appId }">
+        <button type="button" class="panel-tab-main" :title="panel.nameOf(id)" @click="panel.show(id)">
+          <img class="panel-tab-icon" :src="panel.iconOf(id)" alt="" @error="hideIcon" />
+          <span class="panel-tab-name">{{ panel.nameOf(id) }}</span>
+        </button>
+        <button
+          type="button"
+          class="panel-tab-close"
+          :aria-label="`关闭 ${panel.nameOf(id)}`"
+          @click.stop="panel.forget(id)"
+        >
+          <CloseOutlined />
+        </button>
+      </div>
     </nav>
 
     <div class="panel-body">
       <div v-if="!panel.appId" class="panel-empty" :class="{ 'is-list': panel.apps.length > 0 }">
         <template v-if="panel.apps.length">
           <p class="empty-title">我的应用</p>
-          <ul class="app-list">
+          <ul class="app-grid">
             <li v-for="app in panel.apps" :key="app.app_id">
-              <button type="button" class="app-row" @click="panel.show(app.app_id)">
-                <span class="app-dot" :class="app.status || 'unknown'" aria-hidden="true" />
-                <span class="app-name">{{ app.name }}</span>
-                <span class="app-meta">{{ statusText(app.status) }}</span>
+              <button
+                type="button"
+                class="app-tile"
+                :title="`${app.name} · ${statusText(app.status)}`"
+                @click="panel.show(app.app_id)"
+              >
+                <span class="app-tile-icon" :class="`is-${app.status || 'unknown'}`">
+                  <img :src="panel.iconOf(app.app_id)" alt="" @error="hideIcon" />
+                  <span v-if="app.status === 'stopped'" class="app-tile-badge">已停止</span>
+                </span>
+                <span class="app-tile-name">{{ app.name }}</span>
               </button>
             </li>
           </ul>
@@ -395,45 +414,88 @@ onBeforeUnmount(() => {
 
 .panel-tabs {
   display: flex;
+  gap: 8px;
   align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-  padding: 8px 12px;
+  padding: 8px 14px;
   overflow-x: auto;
   border-bottom: 1px solid var(--dt-line-soft);
-  scrollbar-width: none;
+  background: var(--dt-bg);
 }
 
-.panel-tabs::-webkit-scrollbar {
-  display: none;
-}
-
+/* 一个标签 ＝ 应用图标 + 名字 + 关闭按钮 */
 .panel-tab {
+  display: flex;
+  align-items: center;
   flex: 0 0 auto;
-  max-width: 140px;
-  padding: 4px 10px;
+  max-width: 200px;
   border: 1px solid var(--dt-line);
   border-radius: 999px;
-  background: transparent;
-  color: var(--dt-text-secondary);
-  font-size: 12px;
-  white-space: nowrap;
+  background: var(--dt-surface);
   overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  transition: all 0.15s ease;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .panel-tab:hover {
-  color: var(--dt-text);
-  border-color: var(--dt-brand);
+  border-color: var(--dt-text-faint);
 }
 
 .panel-tab.active {
-  color: var(--dt-brand);
   border-color: var(--dt-brand);
-  background: var(--dt-brand-soft);
+  background: var(--dt-brand-softer);
 }
+
+.panel-tab-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 4px 4px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--dt-text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.panel-tab.active .panel-tab-main {
+  color: var(--dt-brand);
+  font-weight: 550;
+}
+
+.panel-tab-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  border-radius: 4px;
+  object-fit: contain;
+}
+
+.panel-tab-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.panel-tab-close {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 4px;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dt-text-faint);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.panel-tab-close:hover {
+  background: var(--dt-hover);
+  color: var(--dt-text);
+}
+
 
 .panel-body {
   position: relative;
@@ -536,66 +598,100 @@ onBeforeUnmount(() => {
   overflow-y: auto;
 }
 
-.app-list {
+/* 桌面网格：一行多列，图标在上、名字在下，接近 Windows 桌面的观感 */
+.app-grid {
   list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
   gap: 6px;
+  width: 100%;
+  margin: 10px 0 0;
+  padding: 0;
 }
 
-.app-row {
+.app-tile {
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 9px 10px;
-  border: 1px solid var(--dt-line);
-  border-radius: var(--dt-radius-button);
+  padding: 14px 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--dt-radius-card);
   background: transparent;
   color: var(--dt-text);
-  font-size: 13px;
   cursor: pointer;
-  text-align: left;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.app-row:hover {
-  border-color: var(--dt-brand);
-  background: var(--dt-brand-softer);
+.app-tile:hover {
+  background: var(--dt-hover);
+  border-color: var(--dt-line);
 }
 
-/* 状态点：绿=运行中、灰=停止、红=失败，其余用中性色 */
-.app-dot {
-  flex: 0 0 auto;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--dt-text-faint);
+.app-tile:focus-visible {
+  outline: 2px solid var(--dt-focus-ring);
+  outline-offset: 2px;
 }
 
-.app-dot.running {
-  background: var(--dt-brand);
-}
-
-.app-dot.failed {
-  background: var(--dt-danger);
-}
-
-.app-name {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
+/* 图标底板：应用自带 icon.svg；加载失败时露出这里的默认图标 */
+.app-tile-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: var(--dt-brand-soft);
+  color: var(--dt-brand);
+  font-size: 20px;
   overflow: hidden;
-  text-overflow: ellipsis;
+  box-shadow: var(--dt-shadow-card);
 }
 
-.app-meta {
-  flex: 0 0 auto;
-  font-size: 11px;
+.app-tile-icon::before {
+  content: '▦';
+  position: absolute;
   color: var(--dt-text-faint);
+}
+
+.app-tile-icon img {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* 停掉的应用整体压暗，一眼能看出没在跑 */
+.app-tile-icon.is-stopped img {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.app-tile-badge {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 1px 0;
+  background: color-mix(in srgb, var(--dt-text) 62%, transparent);
+  color: #fff;
+  font-size: 9px;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.app-tile-name {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--dt-text);
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-align: center;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-all;
 }
 
 .panel-resizer {
