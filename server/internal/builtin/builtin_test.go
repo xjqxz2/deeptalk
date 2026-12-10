@@ -66,3 +66,42 @@ func TestSkillsSorted(t *testing.T) {
 		}
 	}
 }
+
+// TestAppSkillBansExternalUI 守住「零依赖界面」这条硬要求。
+//
+// 模型很容易顺手写一个 CDN 的 Tailwind/Bootstrap，那种应用在沙箱 iframe 里
+// 只要外网抖一下就是白板，而且不报错。所以禁令必须写死在技能里。
+func TestAppSkillBansExternalUI(t *testing.T) {
+	var content string
+	for _, skill := range Skills() {
+		if skill.Slug == "app-development" {
+			content = skill.Content
+		}
+	}
+	if content == "" {
+		t.Fatal("找不到 app-development 技能")
+	}
+	must := []string{
+		"不允许任何第三方 UI 库", // 总要求
+		"CDN",           // 点名 CDN
+		"unpkg",         // 举出具体会被误用的域名
+		"jsdelivr",
+		"Tailwind", // 点名常见框架
+		"Bootstrap",
+		"Google Fonts",         // 外部字体
+		"图表库",                  // 图表也要手写
+		"--brand",              // 必须给设计令牌模板
+		"prefers-color-scheme", // 深浅色
+		".card",                // 模板里的类要真的存在
+		"内联 SVG",               // 图标方案
+	}
+	for _, item := range must {
+		if !strings.Contains(content, item) {
+			t.Errorf("界面规范缺少「%s」", item)
+		}
+	}
+	// 模板必须真的包含可复制的 CSS，而不是只说一句「写好看点」
+	if !strings.Contains(content, "```css") {
+		t.Error("缺少可直接复制的 CSS 模板")
+	}
+}

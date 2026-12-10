@@ -201,6 +201,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 对话集成：`availableTools` 合并「内置 + SSH MCP + 用户自己的 MCP」，工具名冲突时保留先出现的；`skillPrompt` 把技能正文拼进 system prompt，总长上限 20000 字符。
 - **技能分两层**：`internal/builtin`（`go:embed` 的 `skills/*.md`）是**产品口径，所有用户都生效**，用户看不到也改不了；`internal/personal` 是用户自己上传的技能。拼提示词时**内置在前**，避免被用户技能挤掉预算。新增产品级约定（例如「写应用要怎么设计接口」）放到内置层，不要让每个用户自己传一遍。
 - **AI 应用的数据存服务端 SQLite，不存浏览器**：deepapps 给每个应用挂了持久卷 `/data`（宿主机 `dta-<appid>` 卷，重新部署不丢，已实测），技能要求 SQLite 固定放 `/data/app.db`。`kind: static` 只有 busybox httpd，**需要存数据的应用必须用 node/python/go**。应用 + 建表语句一起打进镜像交付，deepapps 只负责跑容器。
+- **AI 应用禁止任何第三方 UI 库与外部资源**（写在内置技能里，有测试守着）：不引 CDN（unpkg/jsdelivr/cdnjs）、不装 Bootstrap/Tailwind/Element/Antd、不引 Google Fonts 与图标库、不引图表库、不加构建步骤。技能里给了**一份可直接复制的 CSS 模板**（设计令牌 + `.card/.row/.list/.badge/.empty/.toast` 等），图标用内联 SVG，图表用 SVG 手绘，弹窗用原生 `<dialog>`。理由：应用跑在 sandbox iframe 里，外部资源任何一次失败就是**白板且不报错**；小工具用不上框架。
 - **每个 AI 应用都要带 PWA 与自己的 LOGO**（写在内置技能里）：`manifest.webmanifest`、自绘的 `icon.svg`、离线 `sw.js`。SW 注册必须 `try/catch` 且只在 `window.self === window.top` 时进行——面板 iframe 是 `sandbox="allow-scripts allow-forms"`（无 `allow-same-origin`），opaque origin 下注册**既不成功也不报错，会一直挂 pending**（实测），只有「在新标签打开」才是正常页面。
 - 内置技能正文里的一级标题只用于取 `Name`，解析时会从 `Content` 里去掉，否则渲染成「#### 标题」紧跟「# 标题」的重复。
 - 配额：免费版 MCP 5 个 / Skill 10 个，其余套餐不限（`-1` 表示不限）。Skill 上传 .zip ≤2MB，取 `SKILL.md`（或任一 .md），front matter 的 `description` 作为描述。

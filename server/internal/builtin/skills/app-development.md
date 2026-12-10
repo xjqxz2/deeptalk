@@ -9,10 +9,99 @@
 - 需要反复用、有界面、要存输入 → 建应用。
 - 用户明确说「做个应用 / 工具 / 页面 / 网站」 → 直接建。
 
-## 界面
+## 界面：零依赖，只用一份固定的 CSS
 
-- 默认跟随系统深浅色（`prefers-color-scheme`），两套都要能看。
-- 字号、间距按移动端优先：手机上单手能用，再照顾桌面。
+**硬性要求：不允许任何第三方 UI 库，不允许任何外部资源。**
+
+禁止清单（写了就是错）：
+
+- `<script src="https://...">`、`<link href="https://...">` —— 任何 CDN（unpkg / jsdelivr / cdnjs / tailwindcss.com）
+- npm / pip 装的 UI 库：Bootstrap、Tailwind、Element Plus、Ant Design、Vuetify、Shoelace…
+- 外部字体（Google Fonts 在国内经常打不开）和图标库（Font Awesome、iconfont）
+- 图表库（Chart.js / ECharts）
+- 构建步骤（vite / webpack / 编译）——部署时不应该需要 `npm install`
+
+**为什么**：应用跑在右侧面板的 sandbox iframe 里，任何一次外部资源加载失败，用户看到的就是一个白板，
+而且不一定报错。小工具根本用不上框架，一份 CSS + 原生 JS 就够，还快。
+
+### 从这份模板开始，不要自己发明设计系统
+
+把下面整段放进 `style.css`，只改 `:root` 里的 `--brand`（换成这个应用的主色），其余别动：
+
+```css
+:root {
+  --brand: #4d6bfe;
+  --bg: #f7f8fa;
+  --surface: #ffffff;
+  --text: #1f2329;
+  --muted: #8a919f;
+  --line: #e5e8ef;
+  --danger: #e5484d;
+  --radius: 12px;
+  --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 8px 24px rgba(16, 24, 40, .08);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16181d; --surface: #1e2129; --text: #e8eaed;
+    --muted: #9aa0ab; --line: #2c3039;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px rgba(0, 0, 0, .3);
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 16px;
+  font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: 680px; margin: 0 auto; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }
+.card + .card { margin-top: 12px; }
+h1 { font-size: 19px; margin: 0 0 4px; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+.muted { color: var(--muted); font-size: 13px; }
+.row { display: flex; gap: 8px; align-items: center; }
+.row + .row { margin-top: 10px; }
+.grow { flex: 1; min-width: 0; }
+input, select, textarea {
+  width: 100%; padding: 10px 12px; font: inherit; color: var(--text);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; outline: none;
+}
+input:focus, select:focus, textarea:focus {
+  border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 18%, transparent);
+}
+button {
+  padding: 10px 16px; font: inherit; font-weight: 500; color: #fff; background: var(--brand);
+  border: 0; border-radius: 10px; cursor: pointer; white-space: nowrap;
+}
+button:hover { filter: brightness(1.06); }
+button:active { transform: translateY(1px); }
+button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+button.danger { background: transparent; color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.list li:last-child { border-bottom: 0; }
+.list .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list .meta { color: var(--muted); font-size: 13px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { padding: 8px 6px; text-align: left; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 500; }
+.empty { padding: 32px 12px; text-align: center; color: var(--muted); font-size: 14px; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 12px; background: color-mix(in srgb, var(--brand) 12%, transparent); color: var(--brand); }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 10px 16px; border-radius: 10px; background: var(--text); color: var(--bg); font-size: 14px; box-shadow: var(--shadow); }
+```
+
+上面这些类（`.wrap` `.card` `.row` `.grow` `.muted` `.list` `.badge` `.empty` `.toast`，以及 `button.ghost` / `button.danger`）
+就是你全部的组件库，组合着用就够了。**需要新样式就往这个文件里加几条，不要去找框架。**
+
+- 图标用**内联 SVG**（十几行、`stroke="currentColor"`），或者干脆用文字符号；不要引图标库。
+- 图表用 SVG 手绘（柱状/折线就是几个 `<rect>` / `<polyline>`），数据点不多没必要上图表库。
+- 弹窗用原生 `<dialog>`，加两行 CSS 就是好用的模态框。
+
+### 视觉口径
+
+- 默认跟随系统深浅色（上面的模板已经处理），两套都要能看。
+- 移动端优先：手机上单手能用，再照顾桌面。
 - 状态要可见：加载中、空状态、出错都有明确提示，不要点下去没反应。
 - 去掉一切模板感：不要紫蓝渐变 + 居中大标题的默认长相，颜色选一个主色贯穿到底。
 
