@@ -10,6 +10,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AppstoreOutlined,
+  ArrowLeftOutlined,
   CloseOutlined,
   ExportOutlined,
   FullscreenExitOutlined,
@@ -143,15 +144,14 @@ function startResize(event: PointerEvent): void {
   window.addEventListener('pointerup', onUp)
 }
 
-// 打开面板时若还没选应用，自动打开最近用的那个，少点一次。
-// 必须 immediate：组件是 v-if 挂载的，挂载那一刻 open 已经是 true，不会再有变化。
-watch(
-  () => panel.open,
-  (opened) => {
-    if (opened && !panel.appId && panel.recent.length > 0) panel.show(panel.recent[0])
-  },
-  { immediate: true },
-)
+// 打开面板时**不**自动进入某个应用：先给用户看应用列表，点哪个才进哪个。
+// 之前这里会自动打开最近用过的应用，结果点开面板就直接跳进上次那个，
+// 想看别的应用还得先找切换入口。
+
+/** 从应用回到列表：清掉当前应用，面板重新展示「我的应用」。 */
+function backToList(): void {
+  panel.appId = ''
+}
 
 // 切换应用后重建 iframe
 watch(
@@ -190,6 +190,11 @@ onBeforeUnmount(() => {
         <span class="panel-sub">{{ panel.appId ? '沙箱容器' : '还没有选择应用' }}</span>
       </div>
       <div class="panel-actions">
+        <a-tooltip v-if="panel.appId" title="返回应用列表" placement="bottom">
+          <button type="button" class="panel-btn" aria-label="返回应用列表" @click="backToList">
+            <ArrowLeftOutlined />
+          </button>
+        </a-tooltip>
         <a-tooltip title="刷新应用" placement="bottom">
           <button type="button" class="panel-btn" aria-label="刷新应用" :disabled="!panel.appId" @click="reload">
             <ReloadOutlined />

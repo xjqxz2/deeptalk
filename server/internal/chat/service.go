@@ -2174,11 +2174,13 @@ const appPrompt = `
 
 应用开发（AI_APP）：
 1. 用户要做一个「小工具 / 网页 / 应用」时，用 app_ 系列工具把它做成真实能访问的应用：先 app_create 建应用（kind 选 static / node / python / go），再用 app_put_files 传文件（路径 + 内容，一次可传多个，全部用相对路径），最后 app_deploy 部署。
-2. app_deploy 是同步的：它会等到构建完成、容器起来、健康检查通过才返回。返回里 success=true 且 status=running 才算真的跑起来了；此时把完整地址 https://deeptalk.peon.top/apps/<app_id>/ 告诉用户。
+2. app_deploy 是同步的：它会等到构建完成、容器起来、健康检查通过才返回。返回里 success=true 且 status=running 才算真的跑起来了，此时告诉用户「已经放好了，在右侧的应用面板里点开就能用」。
+**不要把应用的 URL 贴给用户**（不要出现 https://.../apps/<app_id>/ 这类地址）：应用只能在界面里从右侧面板进入，直接发链接反而容易让用户点到失效或跨设备打不开的地址。
 3. 部署失败也是正常返回（success=false，带 log_tail），不是工具坏了。把 log_tail 里的真实报错转述给用户并说明怎么改，不要自己编原因，也不要反复重试同一个错误。
 4. 改代码就是再 app_put_files + 再 app_deploy，版本会自动递增；要退回上一版用 app_rollback。想看运行日志用 app_logs，想看构建进度用 app_build_status。
-5. 应用运行在沙箱 iframe 里，不能依赖登录态，也不要把当前对话内容当成应用数据。资源必须用相对路径（./app.js、./style.css），单页应用用 hash 路由（#/settings），不要用 history.pushState('/xxx')，也不要用绝对路径开头（/assets/... 会 404）。
-6. 不要主动调用 app_delete；只有用户明确要求删除时才调，并且必须带 confirm=true。`
+5. 用户问「在哪里打开 / 打不开怎么办」时，统一回答：点右上角的应用面板图标（或头像菜单 →「应用面板」），在列表里选这个应用。回复里同样不要贴地址。
+6. 应用运行在沙箱 iframe 里，不能依赖登录态，也不要把当前对话内容当成应用数据。资源必须用相对路径（./app.js、./style.css），单页应用用 hash 路由（#/settings），不要用 history.pushState('/xxx')，也不要用绝对路径开头（/assets/... 会 404）。
+7. 不要主动调用 app_delete；只有用户明确要求删除时才调，并且必须带 confirm=true。`
 
 // firstByteTimeout 返回本次生成的首字节超时：
 // 后台设置优先（10–300 秒），未配置时用配置文件里的默认值。

@@ -277,7 +277,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 桌面端是第三栏：默认 480px，左边缘可拖 320–900px，宽度存 `localStorage`；`<1024` 变成全屏浮层（`position: fixed`），手机与刘海屏各自让出 `env(safe-area-inset-*)`。
 - 入口有两个：顶栏「应用面板」图标（`aria-label="打开应用面板"`）与头像菜单「应用面板」。**≤640px 时 `.more-btn` 全部隐藏**，所以手机上只有头像菜单这一条路，删图标时别把菜单项一起删了。
 - iframe 用 `sandbox="allow-scripts allow-forms"`，**不给 `allow-same-origin`**：应用与 PWA 同源，一旦同时给，应用能移除 sandbox 再刷新，等于能读 `localStorage`、能用 Cookie 调 `/api/v1/c/*`。
-- 面板会扫描对话正文里的 `/apps/<id>` 自动收进顶部切换条，所以模型只要把地址写出来，用户不用手动粘贴。
+- **面板默认展示「我的应用」列表**，点某一项才进入该应用；进入后头部有「返回应用列表」按钮。**不要在打开面板时自动跳进上次的应用**（曾经这样，用户想看别的还得先找切换入口）。
+- **回复里不要贴应用地址**：应用只能从右侧面板进入，模型统一回答「已经放好了，在右侧应用面板里点开」。直接发链接容易让用户点到失效或跨设备打不开的地址。
 - `/apps/` 必须留在 `public/sw.js` 的 bypass 里，否则应用停掉时会被离线页顶成「网络已断开」。
 - 列表接口 `GET /c/apps` 实时调用 `app_list` 并做容错解析（`internal/deepapps/list.go`，容忍 `apps/items/顶层数组` 三种形状）；**管理器不可用时返回 200 + `enabled=false` + `message`**，不是错误码——面板是可选功能，不该让用户看到一屏红色报错。
 
