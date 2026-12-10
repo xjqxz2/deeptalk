@@ -7,6 +7,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { message, Modal } from 'ant-design-vue'
 import {
+  BulbOutlined,
   ApiOutlined,
   ClockCircleOutlined,
   DatabaseOutlined,
@@ -366,12 +367,13 @@ function onUserMenu(info: { key: string }): void {
   if (info.key === 'personal-mcp') void openPage('personal-mcp')
   if (info.key === 'personal-skills') void openPage('personal-skills')
   if (info.key === 'tasks') void openPage('tasks')
+  if (info.key === 'memory') void openPage('memory')
   if (info.key === 'store') void openPage('store')
   if (info.key === 'logout') void logout()
 }
 
 /** 打开 MCP 管理、Skill 管理、定时任务管理或存储管理页；移动端先收起抽屉，避免遮挡新页面。 */
-async function openPage(name: 'personal-mcp' | 'personal-skills' | 'tasks' | 'store'): Promise<void> {
+async function openPage(name: 'personal-mcp' | 'personal-skills' | 'tasks' | 'store' | 'memory'): Promise<void> {
   app.closeMobileSidebar()
   await router.push({ name })
 }
@@ -580,6 +582,10 @@ function conversationTime(item: Conversation): string {
               <a-menu-item key="tasks">
                 <ClockCircleOutlined />
                 定时任务管理
+              </a-menu-item>
+              <a-menu-item key="memory">
+                <BulbOutlined />
+                小橘对你的了解
               </a-menu-item>
               <a-menu-item key="store">
                 <DatabaseOutlined />

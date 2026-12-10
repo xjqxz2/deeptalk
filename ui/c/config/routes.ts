@@ -49,6 +49,13 @@ export const appRoutes: RouteRecordRaw[] = [
         meta: { title: '定时任务管理', requiresAuth: true },
       },
       {
+        // 「小橘对你的了解」：从对话里自动提炼的长期记忆，可纠正与删除
+        path: 'memory',
+        name: 'memory',
+        component: () => import('@/pages/memory/MemoryPage.vue'),
+        meta: { title: '小橘对你的了解', requiresAuth: true },
+      },
+      {
         // 存储管理：看小橘在对话里用 user_store 记住了什么，可查看明文与删除
         path: 'store',
         name: 'store',

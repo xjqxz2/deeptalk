@@ -16,6 +16,7 @@ import (
 	"deeptalk/internal/billing"
 	"deeptalk/internal/chat"
 	"deeptalk/internal/memo"
+	"deeptalk/internal/memory"
 	"deeptalk/internal/personal"
 	"deeptalk/internal/provider"
 	"deeptalk/internal/push"
@@ -56,6 +57,7 @@ type Deps struct {
 	Schedules   *schedule.Service   // 定时任务
 	Store       *store.Service      // 用户私有存储
 	Apps        capi.AppLister      // 应用容器管理器（deepapps）；nil 表示未启用
+	Memory      *memory.Service     // 长期记忆（「小橘对你的了解」）
 	Push        *push.Service       // Web Push；nil 表示未启用
 	Presence    *push.Presence      // 用户可见性（决定要不要发通知）
 }
@@ -147,6 +149,13 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 		cGroup.DELETE("/store/entry", storeController.Delete)
 
 		// 应用列表：数据来自 deepapps 的 app_list，deeptalk 只做投影不落库
+		// 「小橘对你的了解」：查看、纠正、删除、开关
+		memoryController := capi.NewMemoryController(deps.Memory)
+		cGroup.GET("/memory", memoryController.List)
+		cGroup.PUT("/memory/settings", memoryController.Settings)
+		cGroup.PATCH("/memory/:id", memoryController.Update)
+		cGroup.DELETE("/memory/:id", memoryController.Delete)
+
 		// Web Push：订阅、退订、可见性上报
 		pushController := capi.NewPushController(deps.Push, deps.Presence)
 		cGroup.GET("/push/config", pushController.Config)

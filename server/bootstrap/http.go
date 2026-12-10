@@ -17,6 +17,7 @@ import (
 	"deeptalk/internal/compliance"
 	"deeptalk/internal/geo"
 	"deeptalk/internal/memo"
+	"deeptalk/internal/memory"
 	"deeptalk/internal/personal"
 	"deeptalk/internal/provider"
 	"deeptalk/internal/push"
@@ -118,6 +119,9 @@ func (a *App) startHTTP(ctx context.Context) error {
 		}, a.Log)
 	}
 
+	memoryService := memory.NewService(a.DB)
+	a.Memory = memoryService
+
 	billingService := billing.NewService(a.DB)
 	memos := memo.NewService(a.DB)
 	userStore := store.NewService(a.DB, cfg.Security.Secret)
@@ -128,6 +132,7 @@ func (a *App) startHTTP(ctx context.Context) error {
 		Memos:           memos,
 		Personal:        personalService,
 		Store:           userStore,
+		Memory:          memoryService,
 		ReasoningEffort: cfg.Upstream.ReasoningEffort,
 		CompactRatio:    cfg.Context.CompactRatio,
 		KeepRatio:       cfg.Context.KeepRatio,
@@ -144,6 +149,8 @@ func (a *App) startHTTP(ctx context.Context) error {
 	bridge := schedule.NewChatBridge(scheduleService, users)
 	chats.SetScheduleStore(bridge)
 	scheduleService.Start(ctx)
+	// 长期记忆的异步整理：独立 goroutine，按 dirty 标记 + 冷却时间限流
+	go chats.MemoryLoop(ctx)
 
 	chats.StartCompactionWorker(ctx)
 
@@ -174,6 +181,7 @@ func (a *App) startHTTP(ctx context.Context) error {
 		Schedules:   scheduleService,
 		Push:        a.Push,
 		Presence:    a.Presence,
+		Memory:      memoryService,
 		Store:       userStore,
 		Apps:        a.DeepApps,
 	}, a.Log)

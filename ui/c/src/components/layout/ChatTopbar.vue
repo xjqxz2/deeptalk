@@ -44,6 +44,8 @@ const title = computed(() => {
   if (route.name === 'personal-skills') return 'Skill 管理'
   // 定时任务管理页同样没有会话，标题固定
   if (route.name === 'tasks') return '定时任务管理'
+  // 记忆页也没有会话，标题固定
+  if (route.name === 'memory') return '小橘对你的了解'
   // 存储管理页也没有会话，标题固定
   if (route.name === 'store') return '存储管理'
   return chat.current?.title || '对话'
@@ -67,13 +69,14 @@ function onUserMenu(info: { key: string }): void {
   if (info.key === 'personal-mcp') void openPage('personal-mcp')
   if (info.key === 'personal-skills') void openPage('personal-skills')
   if (info.key === 'tasks') void openPage('tasks')
+  if (info.key === 'memory') void openPage('memory')
   if (info.key === 'store') void openPage('store')
   if (info.key === 'apps') appPanel.toggle()
   if (info.key === 'logout') void logout()
 }
 
 /** 打开 MCP 管理、Skill 管理、定时任务管理或存储管理页。 */
-async function openPage(name: 'personal-mcp' | 'personal-skills' | 'tasks' | 'store'): Promise<void> {
+async function openPage(name: 'personal-mcp' | 'personal-skills' | 'tasks' | 'store' | 'memory'): Promise<void> {
   await router.push({ name })
 }
 

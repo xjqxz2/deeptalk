@@ -248,6 +248,25 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 边界必须**生成前**约束，不靠后置审核——生成完再拦，用户已经看到内容了。
 - 改动这条提示词要同步 `internal/chat/boundary_test.go`（逐条断言关键条款，并走 `buildHistoryFor` 验证真的注入）。
 
+### 7.2.7.3 助手定位与长期记忆（memory）
+
+- **小橘的定位是「个人助理」**，不是问答工具：能直接办的事先办完再说，缺信息只问真正卡住的那一点，
+  主动提示下一步（一次只提一个）。用「他」称呼用户，像认识很久的人。
+- `internal/memory`：`memories`（一条一行的长期记忆）+ `profiles`（每人一行的开关与整理状态）。
+  六类：`profile / project / routine / preference / relation / other`。
+- **记忆必须完全可见可改**：它是模型推断出来的，会记错；看不到就纠正不了，久了会一直按错的认知回答。
+  前端 `/memory`（「小橘对你的了解」）可改、可删、可关；手改过的条目置 `pinned`，自动淘汰时不删。
+- **异步整理**：回复完成时只写一个 `dirty` 标记（`chat.Service.Stream` 末尾），
+  `MemoryLoop` 每 2 分钟扫一次、单用户冷却 10 分钟、一次最多 4 人，独立 goroutine，绝不阻塞回复。
+- 整理只取最近 5 个会话的 30 条 user/assistant 正文（跳过思考链与工具结果），
+  让模型输出**严格 JSON 数组**再落库；解析前先截取 `[` 到 `]`，因为模型常包代码围栏。
+- 上限：80 条 / 单条 200 字，超出淘汰最旧的未固定条目。去重按「忽略空白与常见标点」比较。
+- 提示词顺序：`systemPrompt + boundaryPrompt + memoryPrompt + skillPrompt`。
+  记忆用「你记得的他」渲染，并明确要求**不要生硬复述、不要说「根据我的记忆」**。
+- **坑**：`Memory` 只加进 `chat.Config` 没加进 `apis.Deps`，接口会一直返回「0 条 / 未启用」，
+  看起来像功能没上线；单测直接调 service 绕过了装配层，所以 `TestNilServiceSafe` 专门覆盖 nil 路径。
+  同样的坑在 `Store` 和 `Push` 上都出现过——**新服务要同时改 `chat.Config` 与 `apis.Deps` 两处**。
+
 ### 7.2.7.2 完成通知（Web Push）
 
 - 目标：**生成结束但用户不在前台**时推一条系统通知；在前台不打扰。
