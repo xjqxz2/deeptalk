@@ -51,7 +51,10 @@ export function useFileDrop(onDrop: (files: File[]) => void | Promise<void>): Fi
   }
 
   function dragleave(event: DragEvent): void {
-    if (!hasFiles(event)) return
+    // dragleave 不看 dataTransfer：离开时浏览器给的 types 可能是空的，
+    // 用 hasFiles 过滤会导致「离开后遮罩不消失」。只在确实在拖的时候才递减。
+    if (depth === 0) return
+    event.preventDefault()
     depth = Math.max(0, depth - 1)
     if (depth === 0) dragging.value = false
   }
