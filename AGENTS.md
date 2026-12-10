@@ -283,6 +283,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - iframe 用 `sandbox="allow-scripts allow-forms"`，**不给 `allow-same-origin`**：应用与 PWA 同源，一旦同时给，应用能移除 sandbox 再刷新，等于能读 `localStorage`、能用 Cookie 调 `/api/v1/c/*`。
 - **面板默认展示「我的应用」列表**，点某一项才进入该应用；进入后头部有「返回应用列表」按钮。**不要在打开面板时自动跳进上次的应用**（曾经这样，用户想看别的还得先找切换入口）。
 - **回复里不要贴应用地址**：应用只能从右侧面板进入，模型统一回答「已经放好了，在右侧应用面板里点开」。直接发链接容易让用户点到失效或跨设备打不开的地址。
+- **生产 nginx 配置进仓库**：`deploy/nginx/deeptalk.peon.top.conf`（部署路径与改动流程见同目录 README）。改配置要「改仓库 → scp → `nginx -t` → reload」，只改服务器不回写会在重装时丢失（OPTIONS 预检那次就是）。
 - `/apps/` 必须留在 `public/sw.js` 的 bypass 里，否则应用停掉时会被离线页顶成「网络已断开」。
 - 列表接口 `GET /c/apps` 实时调用 `app_list` 并做容错解析（`internal/deepapps/list.go`，容忍 `apps/items/顶层数组` 三种形状）；**管理器不可用时返回 200 + `enabled=false` + `message`**，不是错误码——面板是可选功能，不该让用户看到一屏红色报错。
 
@@ -390,6 +391,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 在容器里用 `127.0.0.1:9824` 连 deepapps | 连到 deeptalk 自己，工具全部失败且报错莫名 | 用 `host.docker.internal`，compose 加 `extra_hosts: host-gateway` |
 | `app_deploy` 的调用超时按普通工具设成 30 秒 | 部署没完就判超时，用户看到失败但容器其实起来了 | 调用超时 ≥300 秒；握手超时单独设 5 秒 |
 | 把 deepapps 的 `success=false` 当成工具异常 | 模型自己编失败原因，用户被误导 | 它是正常返回，原样转述 `log_tail` |
+| 沙箱 iframe 里应用发 POST/PUT/DELETE 全部失败 | opaque origin 会先发 OPTIONS 预检，deepapps 网关对 OPTIONS 回 **501**，请求卡在预检 | nginx 的 `/apps/` 里直接应答 OPTIONS（204 + CORS 头），并给真实响应加 `add_header Access-Control-Allow-Origin '*' always`（`always` 不能省，否则 4xx 响应没有该头） |
 | 应用面板常驻挂载（不写 `v-if`） | 关闭时也白占 480px，顶栏按钮被挤到中间 | `v-if="appPanel.open"` 才渲染 |
 | 640px 以下只做顶栏图标入口 | 手机上图标被 `display:none`，用户没有入口 | 头像菜单也放一项「应用面板」 |
 | 把 `Store` 同时塞进 `chat.Config` 和 `Deps` 时只改了一处 | chat 拿到 nil 工具报「未启用」，或 router 拿到 nil 直接 panic（`Service.List(0x0)`） | 两个字面量都要有；nil 指针 panic 的栈会直接指到 `internal/store.(*Service)` |
