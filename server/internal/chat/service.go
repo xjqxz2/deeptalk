@@ -305,18 +305,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 	} else if currentUser.QuotaTokens > 0 && currentUser.UsedTokens >= currentUser.QuotaTokens {
 		return ErrQuotaExceeded
 	}
-	var model *provider.Model
-	var prov *provider.Provider
-	if in.ModelID > 0 {
-		model, prov, err = s.providers.ResolveModel(ctx, in.ModelID)
-		if err != nil {
-			// 模型可能已被管理员删除，但前端 localStorage/旧会话仍记着旧 ID。
-			// 回退到平台默认模型，避免整轮对话直接 502。
-			model, prov, err = s.providers.DefaultModel(ctx)
-		}
-	} else {
-		model, prov, err = s.providers.DefaultModel(ctx)
-	}
+	model, prov, err := s.resolveModel(ctx, currentUser, in.ModelID)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrNoModel, err)
 	}
@@ -1799,6 +1788,31 @@ func (s *Service) loadMessageAttachments(ctx context.Context, userID uint, msg *
 		ids = append(ids, info.ID)
 	}
 	return s.attachments.Load(ctx, userID, ids)
+}
+
+// resolveModel 决定这轮用哪个模型。
+//
+// 优先级：管理员为该用户指定的模型 > 用户自己选的模型 > 平台默认。
+// 指定的模型被删掉时不能直接把用户卡死，回退到平台默认并继续对话。
+func (s *Service) resolveModel(ctx context.Context, currentUser *user.User, requested uint) (*provider.Model, *provider.Provider, error) {
+	if currentUser != nil && currentUser.PinnedModelID > 0 {
+		model, prov, err := s.providers.ResolveModel(ctx, currentUser.PinnedModelID)
+		if err == nil {
+			return model, prov, nil
+		}
+		// 指定的模型不存在或厂商被停用：退回平台默认，别让用户完全没法用
+		return s.providers.DefaultModel(ctx)
+	}
+	if requested > 0 {
+		model, prov, err := s.providers.ResolveModel(ctx, requested)
+		if err == nil {
+			return model, prov, nil
+		}
+		// 模型可能已被管理员删除，但前端 localStorage/旧会话仍记着旧 ID。
+		// 回退到平台默认模型，避免整轮对话直接 502。
+		return s.providers.DefaultModel(ctx)
+	}
+	return s.providers.DefaultModel(ctx)
 }
 
 // injectImages 给最后一条用户消息附加图片，供上游多模态接口使用。

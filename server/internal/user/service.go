@@ -906,3 +906,18 @@ func planQuota(plan string) int64 {
 		return 4_000_000
 	}
 }
+
+// SetPinnedModel 指定该用户使用的模型；modelID 传 0 表示取消指定。
+//
+// 只更新这一列：整行 Save 会把并发累加中的 used_tokens 覆盖回旧值（踩过）。
+func (s *Service) SetPinnedModel(ctx context.Context, userID uint, modelID uint) (*User, error) {
+	if _, err := dalFindByID(ctx, s.db, userID); err != nil {
+		return nil, err
+	}
+	if err := s.db.WithContext(ctx).Model(&User{}).
+		Where("id = ?", userID).
+		Update("pinned_model_id", modelID).Error; err != nil {
+		return nil, err
+	}
+	return dalFindByID(ctx, s.db, userID)
+}

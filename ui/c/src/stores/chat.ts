@@ -93,6 +93,12 @@ export const useChatStore = defineStore('chat', () => {
   const conversations = ref<Conversation[]>([])
   /** 可用模型。 */
   const models = ref<ModelInfo[]>([])
+  /**
+   * 管理员为该用户指定的模型 ID；0 表示没指定。
+   * 指定后模型选择器会锁住——服务端本来就会忽略用户的选择，
+   * 界面上还让点就是「选了没反应」。
+   */
+  const pinnedModelId = ref(0)
   /** 当前会话。 */
   const current = ref<Conversation | null>(null)
   /** 当前会话消息；切换会话时指向对应 ConversationRun.messages。 */
@@ -201,6 +207,12 @@ export const useChatStore = defineStore('chat', () => {
   async function loadModels(): Promise<void> {
     const data = await chatApi.listModels()
     models.value = data.items
+    pinnedModelId.value = data.pinned_model_id ?? 0
+    if (pinnedModelId.value > 0) {
+      // 指定了就直接用它，并且不写 localStorage：这是管理员的设定，不是用户偏好
+      selectedModelId.value = pinnedModelId.value
+      return
+    }
     const stored = Number(localStorage.getItem('deeptalk.model'))
     const valid = data.items.some((item) => item.id === selectedModelId.value)
     if (!valid && stored && data.items.some((item) => item.id === stored)) {
@@ -905,6 +917,7 @@ export const useChatStore = defineStore('chat', () => {
     current,
     messages,
     searchKeyword,
+    pinnedModelId,
     selectedModel,
     selectedModelId,
     generating,

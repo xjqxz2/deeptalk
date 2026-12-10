@@ -13,6 +13,7 @@ import (
 	"deeptalk/internal/audit"
 	"deeptalk/internal/billing"
 	"deeptalk/internal/chat"
+	"deeptalk/internal/provider"
 	"deeptalk/internal/user"
 
 	"github.com/gin-gonic/gin"
@@ -24,11 +25,13 @@ type UserController struct {
 	chats   *chat.Service    // 会话统计
 	audits  *audit.Service   // 审计
 	billing *billing.Service // 计费数据清理
+	// providers 只用来校验「管理员指定的模型是否真实存在」，nil 表示不校验
+	providers *provider.Service
 }
 
 // NewUserController 创建用户管理控制器。
-func NewUserController(users *user.Service, chats *chat.Service, audits *audit.Service, billingSvc *billing.Service) *UserController {
-	return &UserController{users: users, chats: chats, audits: audits, billing: billingSvc}
+func NewUserController(users *user.Service, chats *chat.Service, audits *audit.Service, billingSvc *billing.Service, providers *provider.Service) *UserController {
+	return &UserController{users: users, chats: chats, audits: audits, billing: billingSvc, providers: providers}
 }
 
 // Stats 返回用户管理统计卡数据。
@@ -361,4 +364,42 @@ func formatTokens(n int64) string {
 	default:
 		return strconv.FormatInt(n, 10)
 	}
+}
+
+// SetModel 指定该用户使用的模型（0 表示取消指定、跟随平台默认）。
+//
+// 需要模型服务来判断 ID 是否真实存在：指定一个不存在的模型，
+// 该用户每轮都会静默回退到平台默认，管理员却以为已经指定成功。
+func (h *UserController) SetModel(c *gin.Context) {
+	var idReq requests.IDRequest
+	if err := idReq.Bind(c); err != nil {
+		responses.Fail(c, responses.CodeInvalidArgument, "用户 ID 不合法")
+		return
+	}
+	var req requests.SetUserModelRequest
+	if err := req.Bind(c); err != nil {
+		responses.Fail(c, responses.CodeInvalidArgument, "模型不合法")
+		return
+	}
+	if req.ModelID > 0 {
+		if h.providers == nil {
+			responses.Fail(c, responses.CodeInvalidArgument, "模型服务不可用")
+			return
+		}
+		if _, _, err := h.providers.ResolveModel(c.Request.Context(), req.ModelID); err != nil {
+			responses.Fail(c, responses.CodeInvalidArgument, "模型不存在或已停用")
+			return
+		}
+	}
+	u, err := h.users.SetPinnedModel(c.Request.Context(), idReq.ID, req.ModelID)
+	if err != nil {
+		responses.FromError(c, err)
+		return
+	}
+	detail := "取消指定模型，跟随平台默认"
+	if req.ModelID > 0 {
+		detail = "指定模型 ID " + strconv.FormatUint(uint64(req.ModelID), 10)
+	}
+	recordAudit(c, h.audits, "user.model", "user", idReq.ID, detail)
+	responses.OK(c, gin.H{"user": responses.NewUser(u)})
 }

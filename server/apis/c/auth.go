@@ -314,5 +314,11 @@ func (h *AuthController) Models(c *gin.Context) {
 	for i := range items {
 		out = append(out, responses.NewModel(&items[i]))
 	}
-	responses.OK(c, gin.H{"items": out})
+	// pinned_model_id 让前端把模型选择器锁住：管理员指定了模型时，
+	// 用户选别的也不生效，不如直接把当前模型显示出来并置灰，避免「选了没反应」。
+	pinned := uint(0)
+	if current := middleware.CurrentUser(c); current != nil {
+		pinned = current.PinnedModelID
+	}
+	responses.OK(c, gin.H{"items": out, "pinned_model_id": pinned})
 }

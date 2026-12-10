@@ -21,6 +21,8 @@ export interface User {
   nickname: string
   role: UserRole
   plan: UserPlan
+  /** 管理员为该用户指定的模型 ID；0 表示跟随平台默认 */
+  pinned_model_id?: number
   quota_tokens: number
   used_tokens: number
   used_percent: number

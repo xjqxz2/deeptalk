@@ -26,6 +26,8 @@ import {
   setUserDisabled,
   setUserRole,
   updatePlan,
+  setUserModel,
+  fetchModels,
 } from '@/services/admin'
 import { useAdminStore } from '@/stores/admin'
 import { useUserStore } from '@/stores/user'
@@ -128,6 +130,7 @@ async function loadList(preserve = true): Promise<void> {
 /** 加载单个用户详情。 */
 async function loadDetail(id: number): Promise<void> {
   detailLoading.value = true
+  void loadModelOptions()
   try {
     const data = await fetchUserDetail(id)
     selectedUser.value = data.user
@@ -214,6 +217,66 @@ async function onQuotaSaved(user: User): Promise<void> {
   selectedUser.value = { ...(selectedUser.value ?? user), ...user }
   await loadList()
   await admin.refreshOverview()
+}
+
+/**
+ * 可指定的模型：第一项固定是「跟随平台默认」（值为 0）。
+ * 只列启用的模型，管理员不可能把用户指到一个已停用的模型上。
+ */
+const modelOptions = ref<{ label: string; value: number }[]>([{ label: '跟随平台默认', value: 0 }])
+const modelsLoading = ref(false)
+
+/** 拉一次模型列表；失败不阻塞用户管理页，只保留「跟随平台默认」这一项。 */
+async function loadModelOptions(): Promise<void> {
+  if (modelsLoading.value || modelOptions.value.length > 1) return
+  modelsLoading.value = true
+  try {
+    const data = await fetchModels()
+    const enabled = (data.items ?? []).filter((item) => item.enabled)
+    modelOptions.value = [
+      { label: '跟随平台默认', value: 0 },
+      ...enabled.map((item) => ({
+        label: `${item.display_name || item.model_id}${item.is_default ? '（平台默认）' : ''}`,
+        value: item.id,
+      })),
+    ]
+  } catch {
+    // 模型接口挂了不应该让整个用户页报错，静默保留默认项
+  } finally {
+    modelsLoading.value = false
+  }
+}
+
+/** 指定用户模型（二次确认，改动会影响该用户所有对话）。 */
+async function onModelChange(modelId: number): Promise<void> {
+  const user = selectedUser.value
+  if (!user) return
+  const label = modelOptions.value.find((item) => item.value === modelId)?.label ?? '跟随平台默认'
+  const confirmed = await new Promise<boolean>((resolve) => {
+    Modal.confirm({
+      title: modelId ? `将该用户的模型指定为「${label}」？` : '取消指定模型？',
+      content: modelId
+        ? '指定后该用户的对话会强制走这个模型，用户自己在对话页选别的也不会生效。'
+        : '取消后该用户回到「跟随平台默认」，并可以自己选择模型。',
+      okText: '确定',
+      cancelText: '取消',
+      onOk: () => resolve(true),
+      onCancel: () => resolve(false),
+    })
+  })
+  if (!confirmed) return
+  detailBusy.value = true
+  try {
+    const data = await setUserModel(user.id, modelId)
+    const apply = (target: User): User => ({ ...target, pinned_model_id: data.user.pinned_model_id })
+    items.value.splice(0, items.value.length, ...items.value.map((row) => (row.id === user.id ? apply(row) : row)))
+    selectedUser.value = apply(selectedUser.value ?? user)
+    message.success(modelId ? '已指定模型' : '已取消指定')
+  } catch {
+    message.error('操作失败，请稍后重试')
+  } finally {
+    detailBusy.value = false
+  }
 }
 
 /** 套餐调整（二次确认）。 */
@@ -676,6 +739,8 @@ onBeforeUnmount(() => {
           :user="selectedUser"
           :loading="detailLoading"
           :busy="detailBusy"
+          :model-options="modelOptions"
+          @change-model="onModelChange"
           @quota="openQuota"
           @reset="openReset"
           @logout-all="onLogoutAll"
@@ -698,6 +763,8 @@ onBeforeUnmount(() => {
         :user="selectedUser"
         :loading="detailLoading"
         :busy="detailBusy"
+        :model-options="modelOptions"
+        @change-model="onModelChange"
         @quota="openQuota"
         @reset="openReset"
         @logout-all="onLogoutAll"

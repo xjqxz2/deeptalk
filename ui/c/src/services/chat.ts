@@ -78,8 +78,8 @@ export function getShared(token: string): Promise<SharedConversation> {
 }
 
 /** 当前可用模型。 */
-export function listModels(): Promise<{ items: ModelInfo[] }> {
-  return get<{ items: ModelInfo[] }>('/c/models')
+export function listModels(): Promise<{ items: ModelInfo[]; pinned_model_id?: number }> {
+  return get<{ items: ModelInfo[]; pinned_model_id?: number }>('/c/models')
 }
 
 /** 停止当前会话正在进行的生成（生成不再绑定连接，必须显式通知服务端）。 */

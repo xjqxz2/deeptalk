@@ -8,13 +8,20 @@ import { KeyOutlined, LockOutlined, LogoutOutlined, TeamOutlined, UserOutlined }
 import { formatDate, formatLastLogin, formatPercent, formatTokens, planLabel, roleLabel } from '@deeptalk/shared'
 import type { User } from '@deeptalk/shared'
 
-const props = defineProps<{ user: User | null; loading: boolean; busy: boolean }>()
+const props = defineProps<{
+  user: User | null
+  loading: boolean
+  busy: boolean
+  /** 可选的模型（管理员在模型页配好的启用模型），第一项是「跟随平台默认」 */
+  modelOptions: { label: string; value: number }[]
+}>()
 const emit = defineEmits<{
   (event: 'quota'): void
   (event: 'reset'): void
   (event: 'logout-all'): void
   (event: 'toggle-disabled', disabled: boolean): void
   (event: 'change-plan', plan: 'free' | 'pro' | 'team' | 'unlimited'): void
+  (event: 'change-model', modelId: number): void
   (event: 'close'): void
 }>()
 
@@ -40,6 +47,22 @@ const status = computed(() => {
 function onPlanChange(value: 'free' | 'pro' | 'team' | 'unlimited'): void {
   emit('change-plan', value)
 }
+
+/**
+ * 模型切换：父组件负责请求。
+ * 0 表示取消指定（跟随平台默认），所以这里不能把 0 当「什么都没选」忽略掉。
+ */
+function onModelChange(value: unknown): void {
+  emit('change-model', Number(value) || 0)
+}
+
+/** 当前指定模型的展示名；没指定显示「跟随平台默认」。 */
+const pinnedModelLabel = computed(() => {
+  const id = user.value?.pinned_model_id ?? 0
+  if (!id) return '跟随平台默认'
+  const hit = props.modelOptions.find((item) => item.value === id)
+  return hit ? hit.label : `已删除的模型 (#${id})`
+})
 
 /** 限制登录开关：父组件负责二次确认。 */
 function onDisabledChange(value: unknown): void {
@@ -95,6 +118,26 @@ function onDisabledChange(value: unknown): void {
             <span>会话 / 消息</span>
             <strong>{{ user.conversation_count }} / {{ user.message_count }}</strong>
           </div>
+        </section>
+
+        <div class="divider" />
+
+        <section class="detail-section">
+          <div class="section-head">
+            <h3>使用的模型</h3>
+            <span class="plan-current">{{ pinnedModelLabel }}</span>
+          </div>
+          <a-select
+            :value="user.pinned_model_id ?? 0"
+            :options="modelOptions"
+            class="plan-select"
+            :disabled="busy"
+            aria-label="指定该用户使用的模型"
+            @change="onModelChange"
+          />
+          <p class="model-hint">
+            指定后该用户的对话强制使用这个模型，用户自己选别的也不会生效；选「跟随平台默认」则用全局默认模型。
+          </p>
         </section>
 
         <div class="divider" />
@@ -166,6 +209,14 @@ function onDisabledChange(value: unknown): void {
 </template>
 
 <style scoped>
+/* 模型说明：解释「指定」和「默认」的区别，一句话就够 */
+.model-hint {
+  margin: 8px 0 0;
+  color: var(--dt-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .user-detail {
   min-height: 420px;
   border: 1px solid var(--dt-line);

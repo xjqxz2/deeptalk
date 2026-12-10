@@ -5,6 +5,9 @@ import { useChatStore } from '@/stores/chat'
 
 const chat = useChatStore()
 
+/** 管理员指定了模型：选择器锁住，并把原因说清楚。 */
+const pinned = computed(() => chat.pinnedModelId > 0)
+
 const options = computed(() =>
   chat.models.map((model) => ({
     value: model.id,
@@ -23,7 +26,8 @@ const options = computed(() =>
     size="small"
     placeholder="未配置模型"
     :dropdown-match-select-width="false"
-    :disabled="chat.generating"
+    :disabled="chat.generating || pinned"
+    :title="pinned ? '该账号的模型由管理员指定，不能自行切换' : undefined"
     aria-label="选择模型"
     @change="(value: number) => chat.setModel(value)"
   />

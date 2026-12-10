@@ -96,7 +96,7 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 	usageController := b.NewUsageController(deps.Chats)
 	providerController := b.NewProviderController(deps.Providers, deps.Audits)
 	billingController := b.NewBillingController(deps.Billing)
-	userController := b.NewUserController(deps.Users, deps.Chats, deps.Audits, deps.Billing)
+	userController := b.NewUserController(deps.Users, deps.Chats, deps.Audits, deps.Billing, deps.Providers)
 	settingsController := b.NewSettingsController(deps.Settings, deps.Providers, deps.Audits, cfg.DBPath, cfg.SecuritySecret)
 
 	api := router.Group("/api/v1")
@@ -235,6 +235,8 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 		bGroup.PATCH("/users/:id/quota", userController.UpdateQuota)
 		bGroup.PATCH("/users/:id/plan", userController.UpdatePlan)
 		bGroup.PATCH("/users/:id/disabled", userController.ToggleDisabled)
+		// 指定该用户使用的模型；0 表示取消指定、跟随平台默认
+		bGroup.PATCH("/users/:id/model", userController.SetModel)
 		bGroup.PATCH("/users/:id/role", userController.SetRole)
 		bGroup.DELETE("/users/:id", userController.Delete)
 		bGroup.GET("/memos", bMemoController.List)

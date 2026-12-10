@@ -230,6 +230,16 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 视觉口径：外层 `.a2ui-host` **不再画边框和留白**，卡片由 A2UI 的 `Card` 自己表达；嵌套卡片去掉第二层边框，否则「卡中卡」看起来脏。主按钮填充 `--dt-brand`，次按钮描边。
 - 事件 envelope 必须是 `version: "v0.9.1"`、`catalogId: https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json`、`surfaceId` 唯一；**格式不对会让页面卡死**（截图/定位都超时），排查时先核对这三项。
 
+### 7.2.7.0 模型选择优先级（pinned model）
+
+- `users.pinned_model_id`：管理员为某个用户**指定模型**，`0` 表示不指定。
+- 优先级在 `chat.Service.resolveModel`（唯一入口，不要再散落到各处）：**管理员指定 > 用户自选 > 平台默认**。
+- 指定后**用户自选无效**（服务端直接忽略 `in.`model_id`），这是「指定」的语义，不是默认值。
+- 指定模型被删除/停用 → **回退平台默认**继续对话，不能把用户卡死在「模型不存在」。
+- 管理端：`PATCH /b/users/:id/model`（`{model_id}`，0 = 取消），前端在 `UserDetailPanel` 的「使用的模型」下拉，选项来自 `/b/models` 里 `enabled` 的模型。
+- C 端：`GET /c/models` 额外返回 `pinned_model_id`，`ModelSelect` 据此**锁住选择器**并给出 title 说明——服务端本来就忽略用户选择，界面还让点就是「选了没反应」。
+- 写 `pinned_model_id` 用**定向 `Update`**，不要整行 `Save`（会覆盖并发累加中的 `used_tokens`）。
+
 ### 7.2.7.1 内容边界（boundaryPrompt）
 
 - 系统提示里**始终**拼接 `boundaryPrompt`（`internal/chat/service.go`），位置在 `systemPrompt` 之后、技能之前，声明「优先级最高」。

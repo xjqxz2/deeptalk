@@ -23,6 +23,7 @@ type UserResponse struct {
 	LastLoginIP       string     `json:"last_login_ip"`      // 最近登录 IP
 	AvatarText        string     `json:"avatar_text"`        // 头像文字
 	AvatarURL         string     `json:"avatar_url"`         // 头像地址（小程序上传）
+	PinnedModelID     uint       `json:"pinned_model_id"`    // 管理员指定的模型；0 表示跟随平台默认
 	DisplayName       string     `json:"display_name"`       // 展示名：昵称优先，否则邮箱
 	EmailPlaceholder  bool       `json:"email_placeholder"`  // 邮箱是否为系统占位（待补全）
 	ConversationCount int64      `json:"conversation_count"` // 会话数（后台列表）
@@ -62,6 +63,7 @@ func NewUser(u *user.User) UserResponse {
 		LastLoginIP:      u.LastLoginIP,
 		AvatarText:       avatar(displayName(u)),
 		AvatarURL:        u.AvatarURL,
+		PinnedModelID:    u.PinnedModelID,
 		DisplayName:      displayName(u),
 		EmailPlaceholder: u.IsPlaceholderEmail(),
 	}

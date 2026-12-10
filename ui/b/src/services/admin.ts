@@ -160,6 +160,14 @@ export function updatePlan(id: number, plan: 'free' | 'pro' | 'team' | 'unlimite
   return patch<{ user: User }>(`/b/users/${id}/plan`, { plan })
 }
 
+/**
+ * 指定该用户使用的模型。
+ * modelId 传 0 表示取消指定，回到「跟随平台默认」。
+ */
+export function setUserModel(id: number, modelId: number): Promise<{ user: User }> {
+  return patch<{ user: User }>(`/b/users/${id}/model`, { model_id: modelId })
+}
+
 /** 限制 / 恢复登录。 */
 export function setUserDisabled(id: number, disabled: boolean): Promise<{ user: User }> {
   return patch<{ user: User }>(`/b/users/${id}/disabled`, { disabled })

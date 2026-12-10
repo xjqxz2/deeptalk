@@ -57,6 +57,9 @@ type User struct {
 	WeChatOpenID     *string    `gorm:"column:wechat_open_id;size:64;uniqueIndex"`       // 小程序 openid，用于内容安全
 	EmailPlaceholder bool       `gorm:"column:email_placeholder;not null;default:false"` // 邮箱是系统占位，尚未由用户补全
 	AvatarURL        string     `gorm:"column:avatar_url;size:512;not null;default:''"`  // 头像地址
+	// PinnedModelID 是管理员为该用户指定的模型（0 = 不指定，跟随平台默认）。
+	// 指定后该用户的对话强制走这个模型，用户自己选别的也不会生效。
+	PinnedModelID    uint       `gorm:"column:pinned_model_id;not null;default:0;index"`
 	CreatedAt        time.Time  `gorm:"index"`                                           // 注册时间
 	UpdatedAt        time.Time  // 更新时间
 }
