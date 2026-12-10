@@ -119,7 +119,7 @@ process.env.FONTCONFIG_FILE = path.join(deps,'fonts.conf'); process.env.FONTCONF
 ```text
 push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
                      → ghcr.nju.edu.cn/xjqxz2/deeptalk
-                     → 仅 tag + DEPLOY_ENABLED=true 时自动执行 scripts/deploy.sh
+                     → 仅 tag 且 DEPLOY_ENABLED=true（变量或密钥任一）时自动执行 scripts/deploy.sh
                      → curl http://127.0.0.1:9821/healthz
 ```
 
