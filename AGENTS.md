@@ -198,7 +198,9 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 目录 `internal/personal`：`personal_mcp_servers` / `personal_skills` 两张表，全部按 `user_id` 隔离，**读写都强制带 user_id**，越权一律返回 1004。
 - **只支持 HTTP 传输**（`http` = Streamable HTTP，`sse` = 旧版）。**不提供 stdio**：那等于在服务进程里执行用户提交的命令。端点做 SSRF 校验：只允许 http/https（生产强制 https），DNS 解析后拒绝回环与私网地址。
 - 会话按服务器缓存复用（`pool`），配置变更/关闭/删除时 `dropConnection` 丢弃，避免连着旧配置。
-- 对话集成：`availableTools` 合并「内置 + SSH MCP + 用户自己的 MCP」，工具名冲突时保留先出现的；`skillPrompt` 把启用的 Skill 正文拼进 system prompt，总长上限 20000 字符。
+- 对话集成：`availableTools` 合并「内置 + SSH MCP + 用户自己的 MCP」，工具名冲突时保留先出现的；`skillPrompt` 把技能正文拼进 system prompt，总长上限 20000 字符。
+- **技能分两层**：`internal/builtin`（`go:embed` 的 `skills/*.md`）是**产品口径，所有用户都生效**，用户看不到也改不了；`internal/personal` 是用户自己上传的技能。拼提示词时**内置在前**，避免被用户技能挤掉预算。新增产品级约定（例如「写应用要怎么设计接口」）放到内置层，不要让每个用户自己传一遍。
+- 内置技能正文里的一级标题只用于取 `Name`，解析时会从 `Content` 里去掉，否则渲染成「#### 标题」紧跟「# 标题」的重复。
 - 配额：免费版 MCP 5 个 / Skill 10 个，其余套餐不限（`-1` 表示不限）。Skill 上传 .zip ≤2MB，取 `SKILL.md`（或任一 .md），front matter 的 `description` 作为描述。
 - **前端入口**：`PersonalPage.vue` 一个组件、两条路由——`/personal/mcp`（MCP 管理）与 `/personal/skills`（Skill 管理），`/personal` 重定向到 MCP。菜单里是**两个独立项**（顶栏头像菜单与侧栏用户卡片各一处），点谁就直达对应 Tab；切 Tab 时用 `router.replace` 同步地址栏，刷新与分享链接保持状态。
 - 请求头**不回填**（`has_headers` 只给布尔）：里面通常是 API Key，编辑时留空表示不改，传 `{}` 才是清空。

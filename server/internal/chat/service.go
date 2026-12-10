@@ -15,6 +15,7 @@ import (
 
 	"deeptalk/internal/attachment"
 	"deeptalk/internal/billing"
+	"deeptalk/internal/builtin"
 	"deeptalk/internal/geo"
 	"deeptalk/internal/mcp"
 	"deeptalk/internal/memo"
@@ -2099,40 +2100,72 @@ func formatInterval(seconds int) string {
 	}
 }
 
-// skillPrompt 把用户启用的 Skill 拼成系统提示片段。
-// 总长限制 20000 字符，避免把上下文撑爆；没有启用项时返回空串。
+// skillPrompt 拼出系统提示里的技能片段：内置技能对所有人生效，用户技能按 user_id 取。
+// 总长限制 20000 字符，避免把上下文撑爆；都没有时返回空串。
+//
+// 内置技能排在前面，因为它们是产品口径（例如「写应用时怎么设计接口」），
+// 用户自己上传的技能属于补充说明。
 func (s *Service) skillPrompt(ctx context.Context, userID uint) string {
-	if s.personal == nil || userID == 0 {
+	builtins := builtin.Skills()
+	var userSkills []personal.Skill
+	if s.personal != nil && userID != 0 {
+		userSkills = s.personal.UserSkills(ctx, userID)
+	}
+	if len(builtins) == 0 && len(userSkills) == 0 {
 		return ""
 	}
-	items := s.personal.UserSkills(ctx, userID)
-	if len(items) == 0 {
-		return ""
-	}
+
+	const budgetTotal = 20000
 	var builder strings.Builder
-	builder.WriteString("\n\n下面是用户启用的技能说明（仅在相关任务中使用，不要主动复述）：")
-	budget := 20000 - builder.Len()
-	for _, item := range items {
-		body := strings.TrimSpace(item.Content)
-		if body == "" {
-			continue
-		}
-		if len([]rune(body)) > budget {
-			body = string([]rune(body)[:maxInt(budget, 0)])
-		}
-		if body == "" {
-			break
-		}
-		builder.WriteString("\n\n### ")
-		builder.WriteString(item.Name)
-		builder.WriteString("\n")
-		builder.WriteString(body)
-		budget -= len([]rune(body))
-		if budget <= 0 {
-			break
+	builder.WriteString("\n\n下面是技能说明（仅在相关任务中使用，不要主动复述）：")
+	budget := budgetTotal - builder.Len()
+
+	// 先写内置技能：它们是所有用户都要遵守的约定，不能被用户技能挤掉。
+	if len(builtins) > 0 {
+		builder.WriteString("\n\n### 内置技能")
+		for _, item := range builtins {
+			body := strings.TrimSpace(item.Content)
+			if body == "" {
+				continue
+			}
+			body = truncateRunes(body, budget)
+			if body == "" {
+				break
+			}
+			builder.WriteString("\n\n#### ")
+			builder.WriteString(item.Name)
+			builder.WriteString("\n")
+			builder.WriteString(body)
+			budget -= len([]rune(body))
+			if budget <= 0 {
+				break
+			}
 		}
 	}
-	if builder.Len() <= 60 {
+
+	if len(userSkills) > 0 && budget > 0 {
+		builder.WriteString("\n\n### 用户技能")
+		for _, item := range userSkills {
+			body := strings.TrimSpace(item.Content)
+			if body == "" {
+				continue
+			}
+			body = truncateRunes(body, budget)
+			if body == "" {
+				break
+			}
+			builder.WriteString("\n\n#### ")
+			builder.WriteString(item.Name)
+			builder.WriteString("\n")
+			builder.WriteString(body)
+			budget -= len([]rune(body))
+			if budget <= 0 {
+				break
+			}
+		}
+	}
+
+	if builder.Len() <= 80 {
 		return ""
 	}
 	return builder.String()
