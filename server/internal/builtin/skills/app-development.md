@@ -33,6 +33,62 @@
 如果这个应用将来可能被自动化调用（定时任务、别的应用），就把读写逻辑收在一个地方，
 接口形状保持稳定——将来接 MCP 或换成 HTTP 接口时不用重写。
 
+## PWA 与 LOGO（每个应用都必须有）
+
+**每个应用都要能装到桌面上，并且有自己的 LOGO。** 这两样不是可选项，也不要等用户提。
+
+### LOGO
+
+- 自己设计一个 SVG，能一眼看出这是什么应用（计算器就画键盘与等号，记账就画本子与硬币），
+  不要用 emoji 凑数，不要放一段文字当图标。
+- 图标要在一个主色上能看清：给圆角方形底 + 白色或深色图形，别做满屏渐变。
+- 主色跟应用界面用同一个，整个应用只有一个主色。
+- 文件固定叫 `icon.svg`，根元素写明 `viewBox="0 0 512 512"`，尺寸靠 viewBox 缩放，不要写死宽高。
+- 在页面里当 favicon 用：`<link rel="icon" href="./icon.svg" type="image/svg+xml">`。
+- 界面上如果放 LOGO，就用同一个 SVG，不要另画一个不一样的。
+
+### PWA
+
+必备三件：
+
+1. `manifest.webmanifest`（放应用根目录）：
+   ```json
+   {
+     "name": "应用全名",
+     "short_name": "短名",
+     "start_url": "./",
+     "scope": "./",
+     "display": "standalone",
+     "background_color": "跟界面底色一致",
+     "theme_color": "跟主色一致",
+     "icons": [
+       { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+       { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+     ]
+   }
+   ```
+2. 页面里挂上：`<link rel="manifest" href="./manifest.webmanifest">`，
+   再补 `<meta name="theme-color" content="主色">` 与 `<meta name="viewport" content="width=device-width, initial-scale=1">`。
+3. `sw.js` 做离线壳：缓存 `./`、`./app.js`、`./style.css`、`./icon.svg`，命中缓存优先、失败走网络。
+
+**注册 Service Worker 必须包在 try/catch 里，并且只在非 iframe 环境注册**：
+
+```js
+if ('serviceWorker' in navigator && window.self === window.top) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+```
+
+原因：应用在右侧面板里是通过 `sandbox="allow-scripts allow-forms"` 的 iframe 打开的（没有
+`allow-same-origin`），那是 opaque origin，**注册既不会成功也不会抛错，而是一直挂在 pending**
+（实测：同源 iframe 返回 ok，加 sandbox 后停在 pending）。所以先判断 `window.self === window.top`，
+别让它在面板里白白挂着；用户点面板头部的「在新标签打开」时是正常页面，SW 与安装才真正生效。
+
+### 自检
+
+交付前在心里过一遍：装了 manifest 吗？icon.svg 是自己画的吗？SW 注册有 try/catch 吗？
+在手机浏览器打开能「添加到主屏幕」吗？做不到就先改，别直接说做完了。
+
 ## 技术约束
 
 - 资源一律相对路径：`./app.js`、`./style.css`；不要 `/assets/...` 这种绝对路径（会 404）。

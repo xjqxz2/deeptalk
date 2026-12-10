@@ -43,6 +43,10 @@ func TestAppSkillCoversContract(t *testing.T) {
 		{"应用面板", "必须指引用右侧应用面板打开"},
 		{"接口设计", "必须包含接口设计约定"},
 		{"log_tail", "必须提醒原样转述部署失败原因"},
+		{"manifest.webmanifest", "必须要求应用带 PWA manifest"},
+		{"icon.svg", "必须要求应用有自己的 LOGO"},
+		{"window.self === window.top", "必须提醒 SW 只能在非 iframe 环境注册"},
+		{"try/catch", "必须提醒 SW 注册要兜住异常，否则面板里会白屏"},
 	}
 	for _, item := range mustHave {
 		if !strings.Contains(found.Content, item.fragment) {
