@@ -11,6 +11,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AppstoreOutlined,
   ArrowLeftOutlined,
+  PlusOutlined,
   CloseOutlined,
   ExportOutlined,
   FullscreenExitOutlined,
@@ -18,10 +19,8 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons-vue'
 import { useAppPanelStore } from '@/stores/appPanel'
-import { useChatStore } from '@/stores/chat'
 
 const panel = useAppPanelStore()
-const chat = useChatStore()
 
 /** iframe 是否还在加载（首帧或切换应用后）。 */
 const loading = ref(false)
@@ -168,15 +167,8 @@ watch(
   () => reload(),
 )
 
-// 对话里出现 /apps/<id> 链接时自动收进切换条：模型部署完就会带上地址
-watch(
-  () => chat.messages.length,
-  () => {
-    const texts = chat.messages.map((item) => item.content ?? '')
-    panel.scan(texts)
-  },
-  { immediate: true },
-)
+// 标签栏只放「用户打开过的应用」：不再从对话正文里扫 /apps/<id> 自动塞进来，
+// 否则聊几句就会堆一排没打开过的应用，反而不好找。
 
 onMounted(() => {
   window.addEventListener('message', onMessage)
@@ -243,6 +235,11 @@ onBeforeUnmount(() => {
           <CloseOutlined />
         </button>
       </div>
+      <a-tooltip title="打开应用列表" placement="bottom">
+        <button type="button" class="panel-tab-add" aria-label="打开应用列表" @click="backToList">
+          <PlusOutlined />
+        </button>
+      </a-tooltip>
     </nav>
 
     <div class="panel-body">
@@ -494,6 +491,28 @@ onBeforeUnmount(() => {
 .panel-tab-close:hover {
   background: var(--dt-hover);
   color: var(--dt-text);
+}
+
+/* 标签栏末尾的「+」：回到应用列表挑下一个要打开的应用 */
+.panel-tab-add {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border: 1px dashed var(--dt-line);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dt-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.panel-tab-add:hover {
+  border-color: var(--dt-brand);
+  background: var(--dt-brand-softer);
+  color: var(--dt-brand);
 }
 
 
