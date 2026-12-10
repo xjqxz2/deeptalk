@@ -135,33 +135,17 @@ jobs:
           cache-to: type=gha,mode=max
 
   # 只有打 v* tag、且仓库变量 DEPLOY_ENABLED=true 时才部署，避免日常 push 误触。
-  # 部署开关：GitHub 的「变量」和「密钥」两个页签长得几乎一样，设置时很容易放错。
-  # 这里两个都认，避免「明明打开了开关却没部署」；两个都没设时保持不部署（安全默认）。
-  deploy-gate:
-    name: Check deploy switch
-    runs-on: ubuntu-latest
-    outputs:
-      enabled: ${{ steps.check.outputs.enabled }}
-    steps:
-      - id: check
-        env:
-          FLAG_VAR: ${{ vars.DEPLOY_ENABLED }}
-          FLAG_SECRET: ${{ secrets.DEPLOY_ENABLED }}
-        run: |
-          if [ "$FLAG_VAR" = "true" ] || [ "$FLAG_SECRET" = "true" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          fi
-
   # 需要先配置 secrets：DEPLOY_HOST / DEPLOY_USER / DEPLOY_SSH_KEY / DEPLOY_KNOWN_HOSTS
   # 以及 DEPLOY_ENABLED=true（变量或密钥任一）、DEPLOY_PATH=/srv/deeptalk（可选）
   deploy:
     name: Deploy to server
-    needs: [image, deploy-gate]
+    needs: image
+    # 打 v* tag 就部署：tag 本身就是一次人工发布动作，不再额外依赖仓库开关。
+    # 之前用 vars.DEPLOY_ENABLED 做闸门，但 GitHub 的「变量」有仓库/环境两种作用域，
+    # 加到环境作用域时 job 读不到，表现为 deploy 被静默跳过（连续踩了三次）。
     if: |
       (github.event_name == 'workflow_dispatch' && inputs.deploy) ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.deploy-gate.outputs.enabled == 'true')
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     environment: production
     permissions:
