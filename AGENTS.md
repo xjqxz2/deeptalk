@@ -268,6 +268,15 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   - 轻量读取用 `GET /c/memory/state`（只返回两个布尔），不要为了一个按钮拉整份记忆。
 - **记忆严格按用户隔离**：所有 `dal*` 都带 `user_id`，改/删用 `WHERE id = ? AND user_id = ?`；
   `TestUserIsolation` 覆盖读、写、改、删、注入、开关六条路径。串号等于把别人的生活细节说给他听。
+- **第七类 `style`（沟通风格）**：记的是「该怎么跟他说话」——语气、长度、要不要客套、是否直接、
+  称呼方式。它影响**表达方式**而不是内容事实，所以注入时**单独成段放在事实之前**，
+  写成行为口径（「照着做，但不要说出来」），混进普通事实里模型只会当资料，回答照样啰嗦。
+- **揣测风格必须严格**：只写有证据的（他明确说过，或反复出现同一倾向），一次信号不算；
+  写成可执行指令而不是形容词（「回答直接给结论」好过「他是个理性的人」）；
+  **不判断人格、心理、价值观、政治倾向、健康私生活**。风格条目单独封顶 `MaxStyleItems=12`，
+  越堆越容易自相矛盾（「要简短」vs「多解释」）。
+- 系统提示里另有一段「你会逐渐适应他」：留意他怎么说话、用他偏好的方式但**不要说出来**、
+  不要第一次见面就问「你希望我怎么回答」、他明确纠正时这一轮就改、拿不准用默认风格。
 - 提示词顺序：`systemPrompt + boundaryPrompt + memoryPrompt + skillPrompt`。
   记忆用「你记得的他」渲染，并明确要求**不要生硬复述、不要说「根据我的记忆」**。
 - **坑**：`Memory` 只加进 `chat.Config` 没加进 `apis.Deps`，接口会一直返回「0 条 / 未启用」，
@@ -334,7 +343,11 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 公网地址 `https://deeptalk.peon.top/apps/<app_id>/` 由 nginx 提供，**不经过 deeptalk 的路由**；不要拼成别的形状。
 - 会话失效（deepapps 重启）会自动丢弃重连并重试一次；连接失败后 60 秒内不再重试（`errorCooldown`），避免每个请求都卡在握手。
 - 配额、审计、用户隔离仍然在 deeptalk；deepapps 只认密钥与 owner 头，不认 deeptalk 的业务规则。
-- 工具：`app_list / app_get / app_create / app_put_files / app_deploy / app_build_status / app_start / app_stop / app_restart / app_rollback / app_logs / app_delete / app_reconcile`。模型侧不传 owner。
+- 工具：`app_list / app_get / app_request / app_create / app_put_files / app_deploy / app_build_status / app_start / app_stop / app_restart / app_rollback / app_logs / app_delete / app_reconcile`。模型侧不传 owner。
+- **应用是数据来源，不只是「能建的东西」**：用户问「我这个月花了多少」「还有哪些待办」这类
+  关于自己数据的问题时，先 `app_list` 看他有哪些应用，挑对的那个用 **`app_request`** 调它自己的接口取数，
+  再回答。不要凭印象编数字，也不要说「我没有你的数据」就结束。拿不到时要说清原因
+  （没部署/没运行/接口不返回/还没记过），应用很多时按名字挑最相关的，不要全量轮询。
 
 **前端入口（右侧应用面板）**
 
@@ -470,6 +483,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 在容器里用 `127.0.0.1:9824` 连 deepapps | 连到 deeptalk 自己，工具全部失败且报错莫名 | 用 `host.docker.internal`，compose 加 `extra_hosts: host-gateway` |
 | `app_deploy` 的调用超时按普通工具设成 30 秒 | 部署没完就判超时，用户看到失败但容器其实起来了 | 调用超时 ≥300 秒；握手超时单独设 5 秒 |
 | 把 deepapps 的 `success=false` 当成工具异常 | 模型自己编失败原因，用户被误导 | 它是正常返回，原样转述 `log_tail` |
+| 把风格记忆混进普通事实里 | 模型当成一条资料，回答照样长篇大论 | `style` 单独成段、放在事实**之前**，写成「照着做但不要说」的行为口径 |
+| 让模型自由揣测人格 | 写出一堆「理性、内向」的形容词，还会越推越离谱 | 只记有证据的可执行风格指令，禁止人格/心理/价值观判断，条目单独封顶 12 条 |
 | 记忆开关合并成一个 | 用户想「继续学但这条别带记忆」时无解，只能二选一 | `enabled`（自动学习）与 `inject`（对话注入）分开，两个入口各自独立 |
 | 文档附件同时塞进 `image_url` | 把 base64 的 MD/PDF 当图片喂给视觉模型，白烧 token 还可能报错 | `injectImages` 按 `Info.Kind == "image"` 过滤，文档只走 `injectDocuments` |
 | 拖拽遮罩用 `dragleave` 直接关闭 | 鼠标划过子元素就闪一下，体验很脏 | 用 `dragDepth` 计数，归零才关 |

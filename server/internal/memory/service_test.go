@@ -266,3 +266,61 @@ func TestUserIsolation(t *testing.T) {
 		t.Error("乙不该受影响")
 	}
 }
+
+// TestStyleRenderedAsBehavior 风格要单独成段、写在事实之前，并且是行为口径。
+//
+// 风格如果混在普通事实里，模型会当成一条资料，回答照样长篇大论——
+// 这条测试就是钉住「风格影响表达方式」这个语义。
+func TestStyleRenderedAsBehavior(t *testing.T) {
+	svc := newTestService(t)
+	ctx := context.Background()
+	if _, err := svc.Apply(ctx, 8, 1, []Additions{
+		{Kind: KindStyle, Text: "回答直接给结论，不要开场客套"},
+		{Kind: KindProfile, Text: "在宁波做后端开发"},
+	}); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+	prompt := svc.Prompt(ctx, 8)
+	styleAt := strings.Index(prompt, "说话习惯")
+	factAt := strings.Index(prompt, "你记得的他")
+	if styleAt < 0 {
+		t.Fatal("风格没有单独成段")
+	}
+	if factAt < 0 {
+		t.Fatal("事实段缺失")
+	}
+	if styleAt > factAt {
+		t.Error("风格段应当出现在事实之前")
+	}
+	if !strings.Contains(prompt, "不要说出来") {
+		t.Error("缺少「不要说出来」的口径，容易让模型念出设定")
+	}
+	// 风格条目不能同时出现在事实段里（避免重复）
+	facts := prompt[factAt:]
+	if strings.Contains(facts, "不要开场客套") {
+		t.Error("风格条目在事实段里重复出现了")
+	}
+}
+
+// TestStyleCap 风格条目要有上限，否则越攒越矛盾。
+func TestStyleCap(t *testing.T) {
+	svc := newTestService(t)
+	ctx := context.Background()
+	items := make([]Additions, 0, MaxStyleItems+6)
+	for i := 0; i < MaxStyleItems+6; i++ {
+		items = append(items, Additions{Kind: KindStyle, Text: "风格条目" + strings.Repeat("y", i+1)})
+	}
+	if _, err := svc.Apply(ctx, 9, 1, items); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+	rows, _ := svc.List(ctx, 9)
+	styleCount := 0
+	for _, row := range rows {
+		if row.Kind == KindStyle {
+			styleCount++
+		}
+	}
+	if styleCount > MaxStyleItems {
+		t.Errorf("风格条目超过上限: %d > %d", styleCount, MaxStyleItems)
+	}
+}

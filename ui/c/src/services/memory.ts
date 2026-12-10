@@ -7,7 +7,14 @@
 import { del, get, patch, put } from '@deeptalk/shared'
 
 /** 记忆类别。 */
-export type MemoryKind = 'profile' | 'project' | 'routine' | 'preference' | 'relation' | 'other'
+export type MemoryKind =
+  | 'style'
+  | 'profile'
+  | 'project'
+  | 'routine'
+  | 'preference'
+  | 'relation'
+  | 'other'
 
 /** 一条记忆。 */
 export interface MemoryItem {

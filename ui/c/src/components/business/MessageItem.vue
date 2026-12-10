@@ -171,9 +171,6 @@ watch(html, () => {
         </div>
         <div class="assistant-head">
           <span class="assistant-name">小橘</span>
-          <span class="assistant-model">
-            {{ message.model_name || 'DeepSeek' }}
-          </span>
         </div>
       </div>
       <div class="assistant-main">
@@ -387,15 +384,6 @@ watch(html, () => {
   color: var(--dt-text);
   font-size: 13px;
   font-weight: 680;
-}
-
-.assistant-model {
-  color: var(--dt-text-faint);
-  font-size: 10.4px;
-  font-weight: 400;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .prose {

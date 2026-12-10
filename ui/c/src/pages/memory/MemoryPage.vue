@@ -19,6 +19,8 @@ import type { MemoryItem, MemoryKind } from '@/services/memory'
 
 /** 类别中文名，顺序即展示顺序。 */
 const KIND_META: { key: MemoryKind; label: string }[] = [
+  // 风格排在最前：它决定小橘怎么跟你说话，比知道你是谁都更直接
+  { key: 'style', label: '小橘学到的沟通方式' },
   { key: 'profile', label: '关于你' },
   { key: 'project', label: '你在做的事' },
   { key: 'routine', label: '你的日常' },

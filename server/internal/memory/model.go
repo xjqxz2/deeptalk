@@ -21,6 +21,10 @@ const (
 	KindRoutine  = "routine"    // 习惯与日常安排
 	KindRelation = "relation"   // 相关的人（家人、同事，只记称呼与关系）
 	KindOther    = "other"      // 其它值得一提的
+	// KindStyle 是「该怎么跟他说话」：语气、长度、称呼、要不要客套。
+	// 单独一类是因为它影响的是**表达方式**而不是内容事实，
+	// 注入时要写成行为指令（「你应当……」）而不是百科条目。
+	KindStyle = "style"
 )
 
 // 上限：记忆进系统提示，必须封顶。
@@ -32,8 +36,14 @@ const (
 // 官方支持的类别集合，用于校验模型输出。
 var validKinds = map[string]bool{
 	KindProfile: true, KindPrefer: true, KindProject: true,
-	KindRoutine: true, KindRelation: true, KindOther: true,
+	KindRoutine: true, KindRelation: true, KindOther: true, KindStyle: true,
 }
+
+// MaxStyleItems 限制风格条目数。
+//
+// 风格越写越多会互相矛盾（「要简短」与「要多解释细节」），
+// 条目太多模型也不知道听哪条。留十几条足够描述一个人。
+const MaxStyleItems = 12
 
 // Memory 是一条长期记忆。
 type Memory struct {

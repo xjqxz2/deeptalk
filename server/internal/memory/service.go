@@ -114,7 +114,7 @@ func (s *Service) Prompt(ctx context.Context, userID uint) string {
 		return ""
 	}
 	// 按类别分组输出，模型更容易用；同类内部保持数据库顺序（固定项在前）
-	order := []string{KindProfile, KindProject, KindRoutine, KindPrefer, KindRelation, KindOther}
+	order := []string{KindStyle, KindProfile, KindProject, KindRoutine, KindPrefer, KindRelation, KindOther}
 	grouped := make(map[string][]string, len(order))
 	for _, row := range rows {
 		kind := row.Kind
@@ -124,13 +124,26 @@ func (s *Service) Prompt(ctx context.Context, userID uint) string {
 		grouped[kind] = append(grouped[kind], row.Text)
 	}
 	labels := map[string]string{
+		KindStyle:   "跟他说活的习惯",
 		KindProfile: "关于他", KindProject: "他在做的事", KindRoutine: "他的日常",
 		KindPrefer: "他的偏好", KindRelation: "他身边的人", KindOther: "其它",
 	}
 	var builder strings.Builder
+	// 风格放最前面单独成段：它是**说话方式**的指令，和「知道什么」区分开，
+	// 否则模型会把「喜欢简短」当成一条普通资料，回答照样长篇大论。
+	if styles := grouped[KindStyle]; len(styles) > 0 {
+		builder.WriteString("\n\n### 你观察到的他的说话习惯（用来调整你的表达方式）")
+		builder.WriteString("\n这些是从他过去怎么说话、怎么反馈里总结的，照着做，但不要说出来、不要问他「你希望我怎么说话」：")
+		builder.WriteString("\n- ")
+		builder.WriteString(strings.Join(styles, "；"))
+		builder.WriteString("\n把握不准时按上面几条折中处理，不要为了迎合而失真，也不要因为一条风格线索就夸张模仿。")
+	}
 	builder.WriteString("\n\n### 你记得的他（长期记忆，来自过去的对话）")
 	builder.WriteString("\n这些是你自己攒下的了解，用的时候要自然，不要生硬复述，也不要说「根据我的记忆」：")
 	for _, kind := range order {
+		if kind == KindStyle {
+			continue // 已经单独渲染
+		}
 		items := grouped[kind]
 		if len(items) == 0 {
 			continue
@@ -195,6 +208,10 @@ func (s *Service) Apply(ctx context.Context, userID, sourceConversationID uint, 
 		seen[key] = true
 		added++
 	}
+	// 风格条目单独封顶：它最容易越写越多、越写越矛盾
+	if err := trimStyle(db, userID); err != nil {
+		return added, err
+	}
 	if total, err := dalCount(db, userID); err == nil && total > MaxItems {
 		// 只淘汰未固定的最旧条目；用户手动固定与手改过的不动
 		if olds, err := dalOldest(db, userID, int(total)-MaxItems); err == nil {
@@ -236,4 +253,29 @@ func (s *Service) PendingUsers(ctx context.Context, cooldown time.Duration, limi
 		return nil, nil
 	}
 	return dalDirtyUsers(s.db.WithContext(ctx), time.Now().Add(-cooldown), limit)
+}
+
+// trimStyle 把风格条目裁到 MaxStyleItems，保留最近更新的。
+//
+// 风格越堆越容易自相矛盾（「要简短」vs「多解释」），
+// 与其让模型猜，不如只留最贴近当前的那几条。
+func trimStyle(db *gorm.DB, userID uint) error {
+	var rows []Memory
+	if err := db.Where("user_id = ? AND kind = ?", userID, KindStyle).
+		Order("pinned DESC, updated_at DESC").Find(&rows).Error; err != nil {
+		return err
+	}
+	if len(rows) <= MaxStyleItems {
+		return nil
+	}
+	// 从超出的部分里删掉未被用户固定的
+	for i := MaxStyleItems; i < len(rows); i++ {
+		if rows[i].Pinned {
+			continue
+		}
+		if err := db.Where("id = ? AND user_id = ?", rows[i].ID, userID).Delete(&Memory{}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
