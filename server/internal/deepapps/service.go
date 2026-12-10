@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"deeptalk/internal/mcp"
+
+	"gorm.io/gorm"
 )
 
 // 默认参数。
@@ -43,6 +45,15 @@ type Session interface {
 	Close() error
 }
 
+// SetAliasDB 注入别名表所在的数据库。
+// 允许为 nil：那样只是不能改名，列表与部署照常工作。
+func (s *Service) SetAliasDB(db *gorm.DB) {
+	if s == nil {
+		return
+	}
+	s.db = db
+}
+
 // Config 描述 deepapps 的接入参数。
 type Config struct {
 	Endpoint string        // MCP 端点，例如 http://host.docker.internal:9824/mcp
@@ -60,6 +71,9 @@ type Service struct {
 	now  func() time.Time
 
 	probe *http.Client
+
+	// db 只用于应用显示名（别名表）；为 nil 时改名能力关闭，其余功能不受影响。
+	db *gorm.DB
 
 	mu        sync.Mutex
 	sessions  map[uint]*entry
@@ -324,4 +338,87 @@ func (s *Service) newSession(ctx context.Context, owner string) (Session, error)
 		// 握手要快：deepapps 挂掉时不能让用户的首条消息等 10 秒
 		ConnectTimeout: 5 * time.Second,
 	}, s.log)
+}
+
+// ListApps 取当前用户的应用列表，并把显示名换成用户改过的名字。
+//
+// 别名只影响这里返回的 Name，AppID 与容器状态仍然以 deepapps 为准。
+func (s *Service) ListApps(ctx context.Context, userID uint) ([]AppSummary, error) {
+	out, err := s.CallTool(ctx, userID, "app_list", map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	items, parseErr := ParseAppList(out)
+	if parseErr != nil {
+		return nil, parseErr
+	}
+	aliases := map[string]string{}
+	if s.db != nil {
+		if loaded, aliasErr := dalListAliases(s.db, userID); aliasErr == nil {
+			aliases = loaded
+		}
+	}
+	for i := range items {
+		if name, ok := aliases[items[i].AppID]; ok && name != "" {
+			items[i].Name = name
+		}
+	}
+	return items, nil
+}
+
+// RenameApp 设置应用在小橘里的显示名；name 为空表示恢复原名。
+//
+// 注意：deepapps 没有改名能力，这里改的是小橘侧的别名，
+// 只影响面板与列表里显示的名字，不影响应用本身。
+func (s *Service) RenameApp(ctx context.Context, userID uint, appID, name string) error {
+	if s.db == nil {
+		return errors.New("显示名功能未启用")
+	}
+	appID = strings.TrimSpace(appID)
+	if appID == "" {
+		return errors.New("缺少应用 ID")
+	}
+	// 必须确认这个应用确实属于该用户：别名表是按 owner 存的，
+	// 不校验的话任何人都能给别人的应用起名字。
+	if _, err := s.CallTool(ctx, userID, "app_get", map[string]any{"app_id": appID}); err != nil {
+		return err
+	}
+	return dalUpsertAlias(s.db, userID, appID, strings.TrimSpace(name))
+}
+
+// DeleteApp 删除应用（容器 + 数据卷 + 镜像 + 源码），不可恢复。
+func (s *Service) DeleteApp(ctx context.Context, userID uint, appID string) error {
+	appID = strings.TrimSpace(appID)
+	if appID == "" {
+		return errors.New("缺少应用 ID")
+	}
+	if _, err := s.CallTool(ctx, userID, "app_delete", map[string]any{
+		"app_id":  appID,
+		"confirm": true,
+	}); err != nil {
+		return err
+	}
+	// 应用没了，别名一起清掉，避免以后重建同名应用时串到旧名字
+	if s.db != nil {
+		_ = dalUpsertAlias(s.db, userID, appID, "")
+	}
+	return nil
+}
+
+// StopApp 停止应用（可再启动）。
+func (s *Service) StopApp(ctx context.Context, userID uint, appID string) error {
+	if strings.TrimSpace(appID) == "" {
+		return errors.New("缺少应用 ID")
+	}
+	_, err := s.CallTool(ctx, userID, "app_stop", map[string]any{"app_id": appID})
+	return err
+}
+
+// StartApp 启动应用。
+func (s *Service) StartApp(ctx context.Context, userID uint, appID string) error {
+	if strings.TrimSpace(appID) == "" {
+		return errors.New("缺少应用 ID")
+	}
+	_, err := s.CallTool(ctx, userID, "app_start", map[string]any{"app_id": appID})
+	return err
 }

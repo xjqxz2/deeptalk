@@ -7,7 +7,7 @@
  *   因为应用面板是可选的，不该让用户看到一屏红色错误；
  * - 所有请求都走 @deeptalk/shared 的封装（含签名与自愈），页面不直接 fetch。
  */
-import { get } from '@deeptalk/shared'
+import { del, get, patch, post } from '@deeptalk/shared'
 
 /** 应用列表里的一行，字段与服务端 deepapps.AppSummary 一一对应。 */
 export interface AppSummary {
@@ -40,4 +40,28 @@ export interface AppListResult {
 /** 拉取当前用户的应用列表。 */
 export function listApps(): Promise<AppListResult> {
   return get<AppListResult>('/c/apps')
+}
+
+/**
+ * 重命名应用。
+ * deepapps 没有改名能力，这里改的是**小橘里的显示名**，只影响面板与列表，
+ * 不影响应用本身；传空串表示恢复原名。
+ */
+export function renameApp(appId: string, name: string): Promise<{ app_id: string; name: string }> {
+  return patch(`/c/apps/${appId}`, { name })
+}
+
+/** 删除应用（容器 + 数据卷 + 镜像 + 源码），不可恢复。 */
+export function deleteApp(appId: string): Promise<{ app_id: string; deleted: boolean }> {
+  return del(`/c/apps/${appId}`)
+}
+
+/** 停止应用（容器停掉，可再启动）。 */
+export function stopApp(appId: string): Promise<{ app_id: string; stopped: boolean }> {
+  return post(`/c/apps/${appId}/stop`, {})
+}
+
+/** 启动应用。 */
+export function startApp(appId: string): Promise<{ app_id: string; started: boolean }> {
+  return post(`/c/apps/${appId}/start`, {})
 }

@@ -145,6 +145,12 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 
 		// 应用列表：数据来自 deepapps 的 app_list，deeptalk 只做投影不落库
 		cGroup.GET("/apps", appsController.List)
+		// 应用的改名 / 删除 / 停启：面板右键菜单用。
+		// 改名只改小橘里的显示名（deepapps 没有改名能力）。
+		cGroup.PATCH("/apps/:id", appsController.Rename)
+		cGroup.DELETE("/apps/:id", appsController.Delete)
+		cGroup.POST("/apps/:id/stop", appsController.Stop)
+		cGroup.POST("/apps/:id/start", appsController.Start)
 
 		cGroup.GET("/tasks", scheduleController.List)
 		cGroup.GET("/tasks/:id", scheduleController.Get)

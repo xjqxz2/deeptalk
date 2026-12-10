@@ -7,7 +7,7 @@
  * 应用里的脚本可以移除 sandbox 再刷新，等于拿到同源权限——能读 localStorage、
  * 能用用户的 Cookie 调 /api/v1/c/*。详见 AGENTS.md 7.2.11。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   AppstoreOutlined,
   ArrowLeftOutlined,
@@ -19,6 +19,8 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons-vue'
 import { useAppPanelStore } from '@/stores/appPanel'
+import { deleteApp, renameApp } from '@/services/apps'
+import { Modal, message } from 'ant-design-vue'
 
 const panel = useAppPanelStore()
 
@@ -156,6 +158,87 @@ function startResize(event: PointerEvent): void {
 // 之前这里会自动打开最近用过的应用，结果点开面板就直接跳进上次那个，
 // 想看别的应用还得先找切换入口。
 
+/** 右键菜单：作用于某个应用图标的浮层。 */
+const menu = reactive<{ open: boolean; appId: string; name: string; x: number; y: number }>({
+  open: false,
+  appId: '',
+  name: '',
+  x: 0,
+  y: 0,
+})
+
+/** 右键在某个应用上：记录位置并弹出菜单（贴边时向内收，避免出界）。 */
+function openMenu(event: MouseEvent, app: { app_id: string; name: string }): void {
+  event.preventDefault()
+  menu.appId = app.app_id
+  menu.name = app.name
+  menu.open = true
+  // 菜单约 150×120，超出视口就往回挪
+  menu.x = Math.min(event.clientX, window.innerWidth - 160)
+  menu.y = Math.min(event.clientY, window.innerHeight - 130)
+}
+
+/** 关掉右键菜单。 */
+function closeMenu(): void {
+  menu.open = false
+}
+
+/** 菜单：打开。 */
+function menuOpen(): void {
+  if (menu.appId) panel.show(menu.appId)
+  closeMenu()
+}
+
+/**
+ * 菜单：重命名。
+ * 改的是小橘里的显示名（deepapps 没有改名能力），所以提示里说清楚。
+ */
+async function menuRename(): Promise<void> {
+  const appId = menu.appId
+  const current = menu.name
+  closeMenu()
+  const next = window.prompt('新的显示名（只影响小橘里显示的名字，留空恢复原名）', current)
+  if (next === null) return
+  const name = next.trim()
+  if (name === current) return
+  try {
+    await renameApp(appId, name)
+    await panel.loadApps()
+    message.success(name ? '已重命名' : '已恢复原名')
+  } catch {
+    message.error('重命名失败')
+  }
+}
+
+/** 菜单：删除（不可恢复，必须确认）。 */
+async function menuDelete(): Promise<void> {
+  const appId = menu.appId
+  const name = menu.name
+  closeMenu()
+  // Modal.confirm 返回的是控制器不是 Promise，必须包一层
+  const confirmed = await new Promise<boolean>((resolve) => {
+    Modal.confirm({
+      title: `删除「${name}」？`,
+      content: '容器、数据卷、镜像和源码都会一起删掉，无法恢复。',
+      okText: '删除',
+      okType: 'danger',
+      cancelText: '取消',
+      onOk: () => resolve(true),
+      onCancel: () => resolve(false),
+    })
+  })
+  if (!confirmed) return
+  try {
+    await deleteApp(appId)
+    panel.forget(appId)
+    await panel.loadApps()
+    message.success('已删除')
+    if (panel.appId === appId) backToList()
+  } catch {
+    message.error('删除失败')
+  }
+}
+
 /** 从应用回到列表：清掉当前应用，面板重新展示「我的应用」。 */
 function backToList(): void {
   panel.appId = ''
@@ -170,7 +253,13 @@ watch(
 // 标签栏只放「用户打开过的应用」：不再从对话正文里扫 /apps/<id> 自动塞进来，
 // 否则聊几句就会堆一排没打开过的应用，反而不好找。
 
+/** Esc 关闭右键菜单，和桌面习惯一致。 */
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') closeMenu()
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
   window.addEventListener('message', onMessage)
   // 面板一打开就向 deepapps 要一次列表，用户不用手动刷新
   void panel.loadApps()
@@ -178,6 +267,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage)
+  window.removeEventListener('keydown', onKeydown)
   window.clearTimeout(slowTimer)
 })
 </script>
@@ -253,6 +343,7 @@ onBeforeUnmount(() => {
                 class="app-tile"
                 :title="`${app.name} · ${statusText(app.status)}`"
                 @click="panel.show(app.app_id)"
+                @contextmenu="openMenu($event, app)"
               >
                 <span class="app-tile-icon" :class="`is-${app.status || 'unknown'}`">
                   <img :src="panel.iconOf(app.app_id)" alt="" @error="hideIcon" />
@@ -306,6 +397,18 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="panel-resizer" aria-hidden="true" @pointerdown="startResize" />
+    <!-- 右键菜单：点空白处或按 Esc 关闭 -->
+    <div v-if="menu.open" class="app-menu-mask" @click="closeMenu" @contextmenu.prevent="closeMenu" />
+    <div
+      v-if="menu.open"
+      class="app-menu"
+      :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
+      role="menu"
+    >
+      <button type="button" class="app-menu-item" role="menuitem" @click="menuOpen">打开</button>
+      <button type="button" class="app-menu-item" role="menuitem" @click="menuRename">重命名</button>
+      <button type="button" class="app-menu-item is-danger" role="menuitem" @click="menuDelete">删除</button>
+    </div>
   </aside>
 </template>
 
@@ -407,6 +510,49 @@ onBeforeUnmount(() => {
 .panel-btn:disabled {
   color: var(--dt-text-disabled);
   cursor: not-allowed;
+}
+
+/* 右键菜单：铺一层透明遮罩接住外部点击，菜单本身定位到光标处 */
+.app-menu-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+
+.app-menu {
+  position: fixed;
+  z-index: 41;
+  min-width: 132px;
+  padding: 5px;
+  border: 1px solid var(--dt-line);
+  border-radius: 10px;
+  background: var(--dt-surface);
+  box-shadow: var(--dt-shadow-pop);
+}
+
+.app-menu-item {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dt-text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.app-menu-item:hover {
+  background: var(--dt-hover);
+}
+
+.app-menu-item.is-danger {
+  color: var(--dt-danger-text);
+}
+
+.app-menu-item.is-danger:hover {
+  background: var(--dt-danger-soft);
 }
 
 .panel-tabs {

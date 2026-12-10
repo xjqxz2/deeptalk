@@ -128,6 +128,11 @@ func (a *App) startDeepApps(ctx context.Context) {
 		a.Log.Warn("deepapps disabled: endpoint is empty")
 		return
 	}
+	// 应用显示名（别名）存在小橘的库里：deepapps 没有改名能力，
+	// 改名只影响面板与列表里看到的名字。
+	if a.DB != nil {
+		svc.SetAliasDB(a.DB)
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := svc.Probe(probeCtx); err != nil {
