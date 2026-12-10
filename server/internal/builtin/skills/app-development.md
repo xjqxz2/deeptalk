@@ -27,11 +27,61 @@
 4. **幂等**：写操作重复提交不能产生两条记录（前端防抖 + 后端去重）。
 5. **版本边界**：数据带 `version`，以后加字段时老数据还能读。
 6. **不要把凭据写进前端**：密钥、Token 一律留在服务端；纯静态应用就不要假装有后端。
-7. **数据留在自己这一侧**：应用没有登录态，用户数据要么存浏览器本地存储，要么明确告诉用户「这台设备上」，
-   不要暗示存在云端。
+7. **数据存服务端的 SQLite，不存在浏览器里**（详见下一节）：用户换设备、清缓存都不能丢数据。
 
 如果这个应用将来可能被自动化调用（定时任务、别的应用），就把读写逻辑收在一个地方，
 接口形状保持稳定——将来接 MCP 或换成 HTTP 接口时不用重写。
+
+## 数据：服务端 SQLite，跟应用一起打进镜像
+
+**不要用 localStorage / sessionStorage 存业务数据。** 用户换个设备、清一次缓存就全没了，
+而他以为数据还在。业务数据一律落在服务端的 SQLite 里。
+
+### 放在哪
+
+deepapps 给每个应用挂了一个**持久卷 `/data`**（容器外，重新部署也在）。
+SQLite 文件固定放 `/data/app.db`：
+
+- Python：`sqlite3.connect("/data/app.db")`
+- Node：`new Database("/data/app.db")`（`better-sqlite3`）或 `sqlite3` 包
+- Go：`sql.Open("sqlite", "/data/app.db")`
+
+**不要**写 `/tmp/x.db`（重启即丢）、也不要写进 `/app`（那是镜像层，重新部署会被覆盖）。
+
+### 静态应用做不到
+
+`kind: static` 只有 busybox httpd，跑不了 SQLite。**需要存数据的应用必须建成 `node` / `python` / `go`**，
+并且由应用自己的服务端提供读写接口，前端只调这些接口。
+
+### 数据库随应用一起交付
+
+建库建表在应用启动时做（`CREATE TABLE IF NOT EXISTS`），不要依赖手工初始化：
+
+```python
+# 启动即建表，重复启动不会报错
+conn = sqlite3.connect("/data/app.db")
+conn.execute("CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, text TEXT, done INTEGER, created_at TEXT)")
+conn.commit()
+```
+
+这样「应用 + 表结构」是一起打进镜像的一次交付，deepapps 只负责把容器跑起来、把端口展示出来，
+不需要它懂你的数据模型。
+
+### 前端怎么用
+
+前端只做展示与交互，所有读写都走应用自己的 HTTP 接口：
+
+```js
+const res = await fetch('./api/items')          // 相对路径，别写 /api/items
+const items = await res.json()
+```
+
+注意接口路径要用 `./` 开头（应用挂在 `/apps/<id>/` 下，绝对路径会 404）。
+
+### 已有的本地数据
+
+如果用户之前用的是 localStorage 版本，改版时先读一次旧数据、POST 到服务端、成功后再清掉本地键，
+别直接丢弃——用户会觉得自己记的东西被弄没了。
 
 ## PWA 与 LOGO（每个应用都必须有）
 

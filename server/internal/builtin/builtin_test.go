@@ -47,6 +47,8 @@ func TestAppSkillCoversContract(t *testing.T) {
 		{"icon.svg", "必须要求应用有自己的 LOGO"},
 		{"window.self === window.top", "必须提醒 SW 只能在非 iframe 环境注册"},
 		{"try/catch", "必须提醒 SW 注册要兜住异常，否则面板里会白屏"},
+		{"/data/app.db", "必须指明 SQLite 放在持久卷上，否则重新部署数据就没了"},
+		{"localStorage", "必须明确禁止用 localStorage 存业务数据"},
 	}
 	for _, item := range mustHave {
 		if !strings.Contains(found.Content, item.fragment) {
