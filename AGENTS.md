@@ -420,6 +420,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 把 deepapps 的 `success=false` 当成工具异常 | 模型自己编失败原因，用户被误导 | 它是正常返回，原样转述 `log_tail` |
 | 文档附件同时塞进 `image_url` | 把 base64 的 MD/PDF 当图片喂给视觉模型，白烧 token 还可能报错 | `injectImages` 按 `Info.Kind == "image"` 过滤，文档只走 `injectDocuments` |
 | 拖拽遮罩用 `dragleave` 直接关闭 | 鼠标划过子元素就闪一下，体验很脏 | 用 `dragDepth` 计数，归零才关 |
+| nginx 给应用响应 `add_header Access-Control-Allow-Origin` | 网关自己也发一份，两个 ACAO 浏览器直接判 CORS 失败（`200` 但 `CORS error`） | 先 `proxy_hide_header Access-Control-Allow-Origin;` 屏蔽上游的，再 add_header，保证只有一份 |
 | 沙箱 iframe 里应用发 POST/PUT/DELETE 全部失败 | opaque origin 会先发 OPTIONS 预检，deepapps 网关对 OPTIONS 回 **501**，请求卡在预检 | nginx 的 `/apps/` 里直接应答 OPTIONS（204 + CORS 头），并给真实响应加 `add_header Access-Control-Allow-Origin '*' always`（`always` 不能省，否则 4xx 响应没有该头） |
 | 应用面板常驻挂载（不写 `v-if`） | 关闭时也白占 480px，顶栏按钮被挤到中间 | `v-if="appPanel.open"` 才渲染 |
 | 640px 以下只做顶栏图标入口 | 手机上图标被 `display:none`，用户没有入口 | 头像菜单也放一项「应用面板」 |
