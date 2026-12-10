@@ -10,6 +10,8 @@ import { BrandMark } from '@deeptalk/shared'
 import { useChatStore } from '@/stores/chat'
 import { useAppStore } from '@/stores/app'
 import Composer from '@/components/business/Composer.vue'
+import { useFileDrop } from '@/composables/useFileDrop'
+import { PaperClipOutlined } from '@ant-design/icons-vue'
 
 const app = useAppStore()
 const chat = useChatStore()
@@ -26,6 +28,9 @@ async function handleAddFiles(files: File[]): Promise<void> {
     message.error(error instanceof Error ? error.message : '图片上传失败')
   }
 }
+
+/** 首页也能拖文件：用户最常见的动作就是先把文件拖进来再问。 */
+const { dragging, handlers: dropHandlers } = useFileDrop(handleAddFiles)
 
 /** 发送首条消息：先创建会话，再跳转并把内容交给会话页发送。 */
 async function handleSend(): Promise<void> {
@@ -53,7 +58,13 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="chat-empty">
+  <div
+    class="chat-empty"
+    @dragenter="dropHandlers.dragenter"
+    @dragover="dropHandlers.dragover"
+    @dragleave="dropHandlers.dragleave"
+    @drop="dropHandlers.drop"
+  >
     <div class="empty-scroll">
       <div class="empty-hero dt-fade-up">
         <div class="hero-mark">
@@ -75,10 +86,57 @@ onMounted(() => {
         />
       </div>
     </div>
+
+    <div v-if="dragging" class="drop-overlay" aria-hidden="true">
+      <div class="drop-card">
+        <PaperClipOutlined />
+        <p class="drop-title">松手就能让小橘读</p>
+        <p class="drop-desc">支持图片、Markdown、文本、PDF 等文件</p>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
+/* 与会话页一致的拖拽遮罩 */
+.drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--dt-bg) 78%, transparent);
+  backdrop-filter: blur(2px);
+  pointer-events: none;
+}
+
+.drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 36px;
+  border: 2px dashed var(--dt-brand);
+  border-radius: var(--dt-radius-card);
+  background: var(--dt-surface);
+  color: var(--dt-brand);
+  font-size: 26px;
+  box-shadow: var(--dt-shadow-pop);
+}
+
+.drop-title {
+  margin: 0;
+  color: var(--dt-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.drop-desc {
+  margin: 0;
+  color: var(--dt-text-muted);
+  font-size: 12.5px;
+}
+
 .chat-empty {
   height: 100%;
   overflow-y: auto;

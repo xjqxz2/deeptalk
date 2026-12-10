@@ -300,7 +300,9 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   必须用扩展名兜底（前后端各有一份，改动要同步）。
 - PDF 只抽**文本层**，扫描件（纯图片）抽不到内容，前端会显示「未能读取正文」；
   抽取失败**不阻断上传**，文件照样存下来，用户仍可自己粘贴内容。
-- 前端拖拽挂在 `ChatSessionPage` 根节点：`dragenter/dragleave` 会因子元素进出反复触发，
+- 前端拖拽用 `composables/useFileDrop.ts`，**会话页与空态首页都要挂**（首页才是用户最常拖文件的地方，
+  曾经只接了会话页，首页拖进去毫无反应）。
+- 前端拖拽挂在页面根节点：`dragenter/dragleave` 会因子元素进出反复触发，
   用 `dragDepth` 计数避免遮罩闪烁；`dragover` 必须 `preventDefault`，否则浏览器会用文件打开页面。
 
 ### 7.3 小程序 WebSocket

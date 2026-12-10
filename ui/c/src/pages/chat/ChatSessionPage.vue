@@ -4,6 +4,7 @@
  * 滚动策略：仅当用户停留在底部 80px 内才自动跟随；手动上滚后暂停。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useFileDrop } from '@/composables/useFileDrop'
 import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { ArrowDownOutlined, PaperClipOutlined, WarningOutlined } from '@ant-design/icons-vue'
@@ -66,48 +67,8 @@ async function handleAddFiles(files: File[]): Promise<void> {
   }
 }
 
-/** 拖拽状态：进入时显示遮罩，离开或放下后收起。 */
-const dragging = ref(false)
-// 拖拽会反复触发 dragenter/dragleave（子元素进出也会），用计数避免遮罩闪烁
-let dragDepth = 0
-
-/** 判断这次拖拽是否带文件（拖选中的文字不算）。 */
-function hasFiles(event: DragEvent): boolean {
-  const types = event.dataTransfer?.types
-  if (!types) return false
-  return Array.from(types).includes('Files')
-}
-
-function onDragEnter(event: DragEvent): void {
-  if (!hasFiles(event)) return
-  event.preventDefault()
-  dragDepth += 1
-  dragging.value = true
-}
-
-function onDragOver(event: DragEvent): void {
-  if (!hasFiles(event)) return
-  // 不 preventDefault 的话浏览器会用文件本身打开页面
-  event.preventDefault()
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
-}
-
-function onDragLeave(event: DragEvent): void {
-  if (!hasFiles(event)) return
-  dragDepth = Math.max(0, dragDepth - 1)
-  if (dragDepth === 0) dragging.value = false
-}
-
-/** 放下文件：交给统一的上传入口（图片走视觉，文档抽正文）。 */
-async function onDrop(event: DragEvent): Promise<void> {
-  if (!hasFiles(event)) return
-  event.preventDefault()
-  dragDepth = 0
-  dragging.value = false
-  const files = Array.from(event.dataTransfer?.files ?? [])
-  if (!files.length) return
-  await handleAddFiles(files)
-}
+/** 拖拽文件：和「+ 附件」走同一个上传入口（图片走视觉，文档抽正文）。 */
+const { dragging, handlers: dropHandlers } = useFileDrop(handleAddFiles)
 
 /** 发送消息。 */
 async function handleSend(): Promise<void> {
@@ -279,10 +240,10 @@ watch(
 <template>
   <div
     class="chat-session"
-    @dragenter="onDragEnter"
-    @dragover="onDragOver"
-    @dragleave="onDragLeave"
-    @drop="onDrop"
+    @dragenter="dropHandlers.dragenter"
+    @dragover="dropHandlers.dragover"
+    @dragleave="dropHandlers.dragleave"
+    @drop="dropHandlers.drop"
   >
     <div ref="scroller" class="messages-scroll" @scroll.passive="onScroll">
       <div v-if="booting" class="skeleton-wrap">
