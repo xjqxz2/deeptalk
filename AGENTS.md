@@ -219,6 +219,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 
 - `render_ui` 工具描述里的 **Button action 示例必须与规范一致**：`{"action":{"event":{"name":"confirm","context":{...}}}}` 或 `{"action":{"functionCall":{"@call":"openUrl","args":{...}}}}`。**不能写 `{"action":{"name":"..."}}`**——模型会照着示例生成，被 A2UI 校验器拒绝（历史 bug：示例写错导致所有按钮界面渲染失败）。
 - 前端 `A2uiRenderer.vue` 渲染前会归一化：把旧形状 `action.name` 自动包成 `action.event`，救回已入库的历史消息。
+- **时长一律用 `utils/duration.ts` 的 `humanizeSeconds/humanizeMs`**：秒 / 分秒 / 小时分秒 / 天小时分秒，最多露三级。长时间生成会出现几千秒，直接念「已思考 20836 秒」没人读得懂（用户反馈过）。
 - 渲染失败**不要把校验器原文展示给用户**（一串英文 Zod 报错），`friendlyError` 收敛成一句人话，细节写 console。
 - **卡片按钮的回传链路**：`MessageProcessor` 的第二个参数是 action 回调，**必须传**，否则卡片按钮点了毫无反应。链路：`A2uiRenderer` 接回调 → emit `action` → `MessageItem` 冒泡 `a2ui-action` → `ChatSessionPage.handleA2uiAction` → `chat.send(content, {uiAction})` → 请求体带 `ui_action` → 后端 `describeUIAction` 把「这是点击，不是打字」注入上下文。
 - `ui_action` 与 `content` **分开传**：content 是给人看的记录，ui_action 是给模型的结构化动作，混在一起模型会当成用户手打的文字。

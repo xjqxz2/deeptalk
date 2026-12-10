@@ -8,6 +8,7 @@ import {
   LoadingOutlined,
 } from '@ant-design/icons-vue'
 import type { SearchActivity, SearchSource } from '@deeptalk/shared'
+import { humanizeSeconds } from '@/utils/duration'
 
 const props = defineProps<{
   reasoning: string
@@ -48,7 +49,7 @@ function toggle(): void {
   expanded.value = !expanded.value
 }
 
-/** 耗时展示：优先使用服务端记录的毫秒数，缺失时按文本长度粗估。 */
+/** 耗时（秒）：优先使用服务端记录的毫秒数，缺失时按文本长度粗估。 */
 const seconds = computed(() => {
   // 有真实耗时就用真实耗时（不足 1 秒也显示 1 秒），避免演示流被估算成 7 秒
   if (props.durationMs > 0) return Math.max(1, Math.round(props.durationMs / 1000))
@@ -58,7 +59,8 @@ const seconds = computed(() => {
 /** 折叠态标题。 */
 const label = computed(() => {
   if (props.streaming) return '正在思考…'
-  return `已思考 ${seconds.value} 秒`
+  // 长时间生成很常见（几千秒），直接念秒数没法读，换算成 分/小时/天
+  return `已思考 ${humanizeSeconds(seconds.value)}`
 })
 
 /** 只有流式期间展示工具活动；完成后不再占用思考面板。 */
