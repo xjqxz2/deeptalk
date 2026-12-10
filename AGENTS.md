@@ -287,6 +287,22 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - `/apps/` 必须留在 `public/sw.js` 的 bypass 里，否则应用停掉时会被离线页顶成「网络已断开」。
 - 列表接口 `GET /c/apps` 实时调用 `app_list` 并做容错解析（`internal/deepapps/list.go`，容忍 `apps/items/顶层数组` 三种形状）；**管理器不可用时返回 200 + `enabled=false` + `message`**，不是错误码——面板是可选功能，不该让用户看到一屏红色报错。
 
+### 7.2.12 附件与拖拽读取（attachment）
+
+- **图片走视觉，文档走文本**：上传时按 MIME + 扩展名分类（`document.go` 的 `classify`），
+  文本类（md/txt/代码/json/csv…）与 PDF 在**服务端抽出正文**存进 `attachments.text`；
+  组装请求时 `injectDocuments` 把正文以 `<<<文件：名字>>> … <<<文件结束>>>` 拼到最后一条用户消息。
+- **文档不要再塞进 `image_url`**：`injectImages` 必须按 `Info.Kind == "image"` 过滤，否则
+  会把 base64 的 Markdown 当图片喂给视觉模型，白烧 token 还可能报错（踩过）。
+- 抽取上限：正文 `MaxTextRunes`=12000 字（超出截断并注明），文档 `MaxDocumentBytes`=20MB；
+  图片仍是 8MB。
+- **判断类型不能只看 MIME**：浏览器给 `.md` 的 type 常是空串或 `application/octet-stream`，
+  必须用扩展名兜底（前后端各有一份，改动要同步）。
+- PDF 只抽**文本层**，扫描件（纯图片）抽不到内容，前端会显示「未能读取正文」；
+  抽取失败**不阻断上传**，文件照样存下来，用户仍可自己粘贴内容。
+- 前端拖拽挂在 `ChatSessionPage` 根节点：`dragenter/dragleave` 会因子元素进出反复触发，
+  用 `dragDepth` 计数避免遮罩闪烁；`dragover` 必须 `preventDefault`，否则浏览器会用文件打开页面。
+
 ### 7.3 小程序 WebSocket
 
 `/api/v1/c/ws`，帧格式 `{type, ...}`：`send / stop / interject`。**`ws.send(frame)` 内部已经 `JSON.stringify`，调用方必须传对象，不能传字符串**（否则服务端解析失败直接断连）。
@@ -391,6 +407,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 在容器里用 `127.0.0.1:9824` 连 deepapps | 连到 deeptalk 自己，工具全部失败且报错莫名 | 用 `host.docker.internal`，compose 加 `extra_hosts: host-gateway` |
 | `app_deploy` 的调用超时按普通工具设成 30 秒 | 部署没完就判超时，用户看到失败但容器其实起来了 | 调用超时 ≥300 秒；握手超时单独设 5 秒 |
 | 把 deepapps 的 `success=false` 当成工具异常 | 模型自己编失败原因，用户被误导 | 它是正常返回，原样转述 `log_tail` |
+| 文档附件同时塞进 `image_url` | 把 base64 的 MD/PDF 当图片喂给视觉模型，白烧 token 还可能报错 | `injectImages` 按 `Info.Kind == "image"` 过滤，文档只走 `injectDocuments` |
+| 拖拽遮罩用 `dragleave` 直接关闭 | 鼠标划过子元素就闪一下，体验很脏 | 用 `dragDepth` 计数，归零才关 |
 | 沙箱 iframe 里应用发 POST/PUT/DELETE 全部失败 | opaque origin 会先发 OPTIONS 预检，deepapps 网关对 OPTIONS 回 **501**，请求卡在预检 | nginx 的 `/apps/` 里直接应答 OPTIONS（204 + CORS 头），并给真实响应加 `add_header Access-Control-Allow-Origin '*' always`（`always` 不能省，否则 4xx 响应没有该头） |
 | 应用面板常驻挂载（不写 `v-if`） | 关闭时也白占 480px，顶栏按钮被挤到中间 | `v-if="appPanel.open"` 才渲染 |
 | 640px 以下只做顶栏图标入口 | 手机上图标被 `display:none`，用户没有入口 | 头像菜单也放一项「应用面板」 |

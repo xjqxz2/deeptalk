@@ -25,6 +25,30 @@ import { useUserStore } from './user'
 /** 会话分组顺序。 */
 const GROUP_ORDER = ['今天', '7 天内', '30 天内', '更早'] as const
 
+/** 文档扩展名：这些交给服务端抽正文。 */
+const DOC_EXTENSIONS = [
+  '.md', '.markdown', '.txt', '.log', '.csv', '.tsv', '.json', '.yaml', '.yml',
+  '.toml', '.ini', '.conf', '.xml', '.html', '.htm', '.css', '.js', '.ts',
+  '.vue', '.py', '.go', '.rs', '.java', '.kt', '.c', '.h', '.cpp', '.sh',
+  '.sql', '.svg', '.pdf',
+]
+
+/** 是不是图片。 */
+function isImageFile(file: File): boolean {
+  return file.type.startsWith('image/') && file.type !== 'image/svg+xml'
+}
+
+/**
+ * 判断一个文件能不能拖进来。
+ * 不能只看 MIME：拖 .md 时浏览器给的 type 常是空串或 application/octet-stream。
+ */
+function isSupportedFile(file: File): boolean {
+  if (isImageFile(file)) return true
+  const name = file.name.toLowerCase()
+  if (DOC_EXTENSIONS.some((ext) => name.endsWith(ext))) return true
+  return file.type.startsWith('text/') || file.type === 'application/pdf'
+}
+
 /** SSE 事件块。 */
 interface SSEBlock {
   event: string
@@ -392,20 +416,26 @@ export const useChatStore = defineStore('chat', () => {
 
   /** 回到空态草稿：清空当前会话但保留历史列表。 */
   /** 上传图片；只保留最近 4 张，单张上限与后端保持一致（8MB）。 */
+  /**
+   * 上传待发送附件：图片走视觉，文档（MD / 文本 / PDF）由服务端抽正文。
+   * 判断类型以扩展名兜底：很多浏览器给 .md 的 type 是空串。
+   */
   async function uploadFiles(files: File[]): Promise<void> {
-    const images = files.filter((file) => file.type.startsWith('image/'))
-    if (!images.length) {
-      throw new Error('仅支持图片文件')
+    const accepted = files.filter((file) => isSupportedFile(file))
+    if (!accepted.length) {
+      throw new Error('不支持这种文件，可以拖图片、Markdown、文本或 PDF')
     }
     const remaining = 4 - attachments.value.length
     if (remaining <= 0) {
-      throw new Error('单条消息最多 4 张图片')
+      throw new Error('单条消息最多 4 个附件')
     }
     uploading.value = true
     try {
-      for (const file of images.slice(0, remaining)) {
-        if (file.size > 8 * 1024 * 1024) {
-          throw new Error(`图片 ${file.name} 超过 8MB`)
+      for (const file of accepted.slice(0, remaining)) {
+        // 图片 8MB、文档 20MB：文档要抽正文，放宽一些
+        const limit = isImageFile(file) ? 8 * 1024 * 1024 : 20 * 1024 * 1024
+        if (file.size > limit) {
+          throw new Error(`${file.name} 超过 ${Math.round(limit / 1024 / 1024)}MB`)
         }
         const data = await chatApi.uploadAttachment(file)
         attachments.value.push(data.attachment)

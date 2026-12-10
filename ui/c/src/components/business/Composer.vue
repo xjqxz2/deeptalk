@@ -6,7 +6,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Attachment } from '@deeptalk/shared'
 import ModelSelect from './ModelSelect.vue'
-import { ArrowUpOutlined, CloseOutlined, LoadingOutlined, PaperClipOutlined } from '@ant-design/icons-vue'
+import {
+  ArrowUpOutlined,
+  CloseOutlined,
+  FileTextOutlined,
+  LoadingOutlined,
+  PaperClipOutlined,
+} from '@ant-design/icons-vue'
 
 const props = withDefaults(
   defineProps<{
@@ -150,12 +156,24 @@ defineExpose({ focus })
   <div class="composer" :class="{ generating }">
     <div class="composer-box">
       <div v-if="(attachments?.length ?? 0) > 0 || uploading" class="attachment-strip">
-        <div v-for="item in attachments" :key="item.id" class="attachment-item">
-          <img :src="item.url" :alt="item.name" />
+        <div
+          v-for="item in attachments"
+          :key="item.id"
+          class="attachment-item"
+          :class="{ 'is-doc': item.kind === 'document' }"
+        >
+          <img v-if="item.kind !== 'document'" :src="item.url" :alt="item.name" />
+          <div v-else class="attachment-doc" :title="item.name">
+            <FileTextOutlined />
+            <span class="attachment-doc-name">{{ item.name }}</span>
+            <span class="attachment-doc-meta">
+              {{ (item.chars ?? 0) > 0 ? `已读取 ${item.chars} 字` : '未能读取正文' }}
+            </span>
+          </div>
           <button
             type="button"
             class="attachment-remove"
-            :aria-label="`移除图片 ${item.name}`"
+            :aria-label="`移除附件 ${item.name}`"
             @click="emit('remove-attachment', item.id)"
           >
             <CloseOutlined />
@@ -170,7 +188,7 @@ defineExpose({ focus })
         ref="fileInput"
         class="file-input"
         type="file"
-        accept="image/png,image/jpeg,image/gif,image/webp"
+        accept="image/*,.md,.markdown,.txt,.pdf,.json,.csv,.yaml,.yml,.log,.xml,.html,.go,.py,.js,.ts,.sql"
         multiple
         @change="onFileChange"
       />
@@ -225,6 +243,39 @@ defineExpose({ focus })
 </template>
 
 <style scoped>
+/* 文档附件：没有缩略图，用文件名 + 读取状态表达 */
+.attachment-item.is-doc {
+  width: auto;
+  min-width: 120px;
+  max-width: 200px;
+  height: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--dt-line);
+  border-radius: 10px;
+  background: var(--dt-surface);
+}
+
+.attachment-doc {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--dt-text);
+}
+
+.attachment-doc-name {
+  overflow: hidden;
+  font-size: 12.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.attachment-doc-meta {
+  flex: 0 0 auto;
+  color: var(--dt-text-muted);
+  font-size: 11px;
+}
+
 .composer {
   width: 100%;
 }

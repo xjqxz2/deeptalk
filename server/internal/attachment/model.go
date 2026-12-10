@@ -22,6 +22,7 @@ type Attachment struct {
 	Size        int64     `gorm:"not null;default:0"`            // 字节数
 	Width       int       `gorm:"not null;default:0"`            // 像素宽
 	Height      int       `gorm:"not null;default:0"`            // 像素高
+	Text        string    `gorm:"type:text"`                     // 文档正文（图片为空），注入上下文用
 	StorageName string    `gorm:"size:128;not null;uniqueIndex"` // 落盘文件名，不含路径
 	CreatedAt   time.Time `gorm:"index"`                         // 上传时间
 }
@@ -35,12 +36,18 @@ type Info struct {
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
 	URL    string `json:"url"`
+	// Kind 是前端展示用的类别：image / document
+	Kind string `json:"kind"`
+	// Chars 是文档抽到的正文字符数（图片恒为 0），用于提示「已读取 / 未能读取」
+	Chars int `json:"chars"`
 }
 
 // Asset 是服务端内部使用的附件（带绝对路径，不直接序列化）。
 type Asset struct {
 	Info Info
 	Path string
+	// Text 是文档正文（图片为空）：注入上下文时用。
+	Text string
 }
 
 // Migrate 创建附件表。

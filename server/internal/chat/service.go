@@ -786,6 +786,7 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 	}
 
 	history = injectImages(history, assets)
+	history = injectDocuments(history, assets)
 
 	start := time.Now()
 	var reasoning, answer string
@@ -1808,6 +1809,12 @@ func injectImages(history []provider.ChatMessage, assets []attachment.Asset) []p
 	}
 	images := make([]string, 0, len(assets))
 	for _, asset := range assets {
+		// 只把真正的图片当多模态输入。文档（MD / 文本 / PDF）的正文已经由
+		// injectDocuments 拼进文本了，这里再塞一份 base64 既浪费 token，
+		// 也可能让视觉模型收到非图片内容。
+		if asset.Info.Kind != "image" {
+			continue
+		}
 		if data, err := asset.DataURL(); err == nil {
 			images = append(images, data)
 		}
@@ -1818,6 +1825,50 @@ func injectImages(history []provider.ChatMessage, assets []attachment.Asset) []p
 	for index := len(history) - 1; index >= 0; index-- {
 		if history[index].Role == RoleUser {
 			history[index].Images = images
+			break
+		}
+	}
+	return history
+}
+
+// injectDocuments 把文档正文拼到最后一条用户消息里。
+//
+// 为什么要拼进正文而不是做多模态块：文本类文件（Markdown / txt / 代码 / PDF 抽出的文字）
+// 本来就是文本，直接给模型最省事，也不挑上游是否支持文档块。图片仍然走 injectImages。
+//
+// 每条都带文件名与分隔标记，模型才知道哪段属于哪个文件、边界在哪。
+func injectDocuments(history []provider.ChatMessage, assets []attachment.Asset) []provider.ChatMessage {
+	type doc struct{ name, text string }
+	docs := make([]doc, 0, len(assets))
+	for _, asset := range assets {
+		text := strings.TrimSpace(asset.Text)
+		if text == "" {
+			continue
+		}
+		docs = append(docs, doc{name: asset.Info.Name, text: text})
+	}
+	if len(docs) == 0 {
+		return history
+	}
+	var builder strings.Builder
+	for index, item := range docs {
+		if index > 0 {
+			builder.WriteString("\n\n")
+		}
+		builder.WriteString("<<<文件：")
+		builder.WriteString(item.name)
+		builder.WriteString(">>>\n")
+		builder.WriteString(item.text)
+		builder.WriteString("\n<<<文件结束>>>")
+	}
+	block := builder.String()
+	for index := len(history) - 1; index >= 0; index-- {
+		if history[index].Role == RoleUser {
+			if strings.TrimSpace(history[index].Content) == "" {
+				history[index].Content = block
+			} else {
+				history[index].Content = history[index].Content + "\n\n" + block
+			}
 			break
 		}
 	}

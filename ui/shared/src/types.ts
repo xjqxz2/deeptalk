@@ -94,6 +94,10 @@ export interface Attachment {
   width: number
   height: number
   url: string
+  /** 类别：image 走视觉，document 抽正文注入上下文 */
+  kind?: 'image' | 'document'
+  /** 文档抽到的正文字符数（图片为 0） */
+  chars?: number
 }
 
 /** 消息状态。 */

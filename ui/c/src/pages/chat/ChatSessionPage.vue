@@ -6,7 +6,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
-import { ArrowDownOutlined, WarningOutlined } from '@ant-design/icons-vue'
+import { ArrowDownOutlined, PaperClipOutlined, WarningOutlined } from '@ant-design/icons-vue'
 import type { ChatMessage } from '@deeptalk/shared'
 import { useChatStore } from '@/stores/chat'
 import Composer from '@/components/business/Composer.vue'
@@ -62,8 +62,51 @@ async function handleAddFiles(files: File[]): Promise<void> {
   try {
     await chat.uploadFiles(files)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '图片上传失败')
+    message.error(error instanceof Error ? error.message : '附件上传失败')
   }
+}
+
+/** 拖拽状态：进入时显示遮罩，离开或放下后收起。 */
+const dragging = ref(false)
+// 拖拽会反复触发 dragenter/dragleave（子元素进出也会），用计数避免遮罩闪烁
+let dragDepth = 0
+
+/** 判断这次拖拽是否带文件（拖选中的文字不算）。 */
+function hasFiles(event: DragEvent): boolean {
+  const types = event.dataTransfer?.types
+  if (!types) return false
+  return Array.from(types).includes('Files')
+}
+
+function onDragEnter(event: DragEvent): void {
+  if (!hasFiles(event)) return
+  event.preventDefault()
+  dragDepth += 1
+  dragging.value = true
+}
+
+function onDragOver(event: DragEvent): void {
+  if (!hasFiles(event)) return
+  // 不 preventDefault 的话浏览器会用文件本身打开页面
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+}
+
+function onDragLeave(event: DragEvent): void {
+  if (!hasFiles(event)) return
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (dragDepth === 0) dragging.value = false
+}
+
+/** 放下文件：交给统一的上传入口（图片走视觉，文档抽正文）。 */
+async function onDrop(event: DragEvent): Promise<void> {
+  if (!hasFiles(event)) return
+  event.preventDefault()
+  dragDepth = 0
+  dragging.value = false
+  const files = Array.from(event.dataTransfer?.files ?? [])
+  if (!files.length) return
+  await handleAddFiles(files)
 }
 
 /** 发送消息。 */
@@ -234,7 +277,13 @@ watch(
 </script>
 
 <template>
-  <div class="chat-session">
+  <div
+    class="chat-session"
+    @dragenter="onDragEnter"
+    @dragover="onDragOver"
+    @dragleave="onDragLeave"
+    @drop="onDrop"
+  >
     <div ref="scroller" class="messages-scroll" @scroll.passive="onScroll">
       <div v-if="booting" class="skeleton-wrap">
         <div class="skeleton-row">
@@ -274,6 +323,14 @@ watch(
       </button>
     </div>
 
+    <div v-if="dragging" class="drop-overlay" aria-hidden="true">
+      <div class="drop-card">
+        <PaperClipOutlined />
+        <p class="drop-title">松手就能让小橘读</p>
+        <p class="drop-desc">支持图片、Markdown、文本、PDF 等文件</p>
+      </div>
+    </div>
+
     <div class="composer-dock">
       <div class="composer-inner">
         <Composer
@@ -293,6 +350,45 @@ watch(
 </template>
 
 <style scoped>
+/* 拖拽遮罩：盖住整个会话区，放下前给出明确落点 */
+.drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--dt-bg) 78%, transparent);
+  backdrop-filter: blur(2px);
+  pointer-events: none;
+}
+
+.drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 36px;
+  border: 2px dashed var(--dt-brand);
+  border-radius: var(--dt-radius-card);
+  background: var(--dt-surface);
+  color: var(--dt-brand);
+  font-size: 26px;
+  box-shadow: var(--dt-shadow-pop);
+}
+
+.drop-title {
+  margin: 0;
+  color: var(--dt-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.drop-desc {
+  margin: 0;
+  color: var(--dt-text-muted);
+  font-size: 12.5px;
+}
+
 .chat-session {
   display: flex;
   flex-direction: column;

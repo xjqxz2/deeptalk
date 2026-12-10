@@ -78,6 +78,11 @@ func (s *Service) Save(ctx context.Context, userID uint, name string, data []byt
 		return nil, ErrTooLarge
 	}
 	mime := http.DetectContentType(data)
+	// 先判断是不是文档（MD / 纯文本 / PDF）：这类不进入图片分支，
+	// 否则 DetectContentType 会把 Markdown 认成 text/plain 而被当成非法图片拒绝。
+	if kind := classify(mime, name); kind != docUnsupported {
+		return s.saveDocument(ctx, userID, name, mime, kind, data)
+	}
 	ext, ok := allowedMIME[mime]
 	if !ok {
 		return nil, ErrUnsupported
@@ -115,6 +120,46 @@ func (s *Service) Save(ctx context.Context, userID uint, name string, data []byt
 	return &Asset{Info: infoOf(row), Path: path}, nil
 }
 
+// saveDocument 保存一份文档并抽取正文。
+// 抽取失败不阻断上传：文件照样存下来，前端会显示「未能读取正文」，
+// 用户可以把内容粘贴进来——总比直接拒绝上传好。
+func (s *Service) saveDocument(ctx context.Context, userID uint, name, mime string, kind docKind, data []byte) (*Asset, error) {
+	if int64(len(data)) > MaxDocumentBytes {
+		return nil, ErrTooLarge
+	}
+	ext := fileExt(name)
+	if ext == "" {
+		if kind == docPDF {
+			ext = ".pdf"
+		} else {
+			ext = ".txt"
+		}
+	}
+	text, _ := extractText(kind, data, name)
+	storage, err := randomName(strings.ToLower(ext))
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(s.dir, storage)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return nil, err
+	}
+	row := &Attachment{
+		UserID:      userID,
+		Name:        safeName(name),
+		MIME:        mime,
+		Size:        int64(len(data)),
+		Text:        text,
+		StorageName: storage,
+		CreatedAt:   time.Now(),
+	}
+	if err := dalCreateAttachment(ctx, s.db, row); err != nil {
+		_ = os.Remove(path)
+		return nil, err
+	}
+	return &Asset{Info: infoOf(row), Path: path, Text: text}, nil
+}
+
 // Load 按 ID 顺序加载当前用户的附件；任意一个不存在都视为非法请求。
 func (s *Service) Load(ctx context.Context, userID uint, ids []uint) ([]Asset, error) {
 	ids = uniqueIDs(ids)
@@ -138,7 +183,7 @@ func (s *Service) Load(ctx context.Context, userID uint, ids []uint) ([]Asset, e
 		if !ok {
 			return nil, ErrNotFound
 		}
-		out = append(out, Asset{Info: infoOf(&row), Path: filepath.Join(s.dir, row.StorageName)})
+		out = append(out, Asset{Info: infoOf(&row), Path: filepath.Join(s.dir, row.StorageName), Text: row.Text})
 	}
 	return out, nil
 }
@@ -185,6 +230,12 @@ func (a Asset) DataURL() (string, error) {
 }
 
 func infoOf(row *Attachment) Info {
+	// 图片有宽高且 MIME 是图片（除 svg 外）；其余都当文档。
+	// svg 是文本，按文档处理才能抽出内容。
+	kind := "document"
+	if row.Width > 0 && row.MIME != "image/svg+xml" {
+		kind = "image"
+	}
 	return Info{
 		ID:     row.ID,
 		Name:   row.Name,
@@ -193,6 +244,8 @@ func infoOf(row *Attachment) Info {
 		Width:  row.Width,
 		Height: row.Height,
 		URL:    fmt.Sprintf("/api/v1/c/attachments/%d", row.ID),
+		Kind:   kind,
+		Chars:  len([]rune(row.Text)),
 	}
 }
 

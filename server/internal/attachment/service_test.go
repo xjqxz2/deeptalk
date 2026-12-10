@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -75,9 +76,29 @@ func TestSaveLoadAttach(t *testing.T) {
 	}
 }
 
-func TestRejectNonImage(t *testing.T) {
+// TestAcceptDocument 文本类文件现在应该被接受并抽出正文（原来一律拒绝）。
+// 行为变更的理由：拖文件进对话框要能读内容，见 document.go。
+func TestAcceptDocument(t *testing.T) {
 	svc, _ := testService(t)
-	if _, err := svc.Save(context.Background(), 1, "x.txt", []byte("not an image")); err == nil {
-		t.Fatal("text file should be rejected")
+	asset, err := svc.Save(context.Background(), 1, "说明.md", []byte("# 标题\n\n正文内容"))
+	if err != nil {
+		t.Fatalf("Markdown 应当被接受: %v", err)
+	}
+	if asset.Text == "" {
+		t.Fatal("Markdown 没有抽出正文")
+	}
+	if !strings.Contains(asset.Text, "正文内容") {
+		t.Errorf("正文字段不对: %q", asset.Text)
+	}
+	if asset.Info.Kind != "document" {
+		t.Errorf("kind = %q, 期望 document", asset.Info.Kind)
+	}
+}
+
+// TestRejectBinary 二进制文件仍然要拒绝：抽不出正文，存下来也没用。
+func TestRejectBinary(t *testing.T) {
+	svc, _ := testService(t)
+	if _, err := svc.Save(context.Background(), 1, "x.bin", []byte{0x00, 0x01, 0x02, 0xFF}); err == nil {
+		t.Fatal("二进制文件应当被拒绝")
 	}
 }
