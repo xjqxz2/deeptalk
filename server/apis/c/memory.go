@@ -6,6 +6,7 @@ package c
 // 用户看不到就无法纠正，时间一长会一直按错的认知回答。
 
 import (
+	"errors"
 	"github.com/gin-gonic/gin"
 	"strconv"
 
@@ -41,9 +42,15 @@ func (h *MemoryController) List(c *gin.Context) {
 		responses.Fail(c, responses.CodeInternal, "读取失败")
 		return
 	}
+	// 读不到开关状态时按「关闭」返回：编造一个「已开启」会让用户以为记忆正在生效，
+	// 而实际可能根本没读到配置。宁可显示未启用，也不要给假状态。
 	profile, err := h.memories.Profile(c.Request.Context(), current.ID)
-	if err != nil {
-		profile = &memory.Profile{Enabled: true}
+	if err != nil || profile == nil {
+		responses.OK(c, gin.H{
+			"items": []memory.Memory{}, "enabled": false, "inject": false,
+			"message": "记忆状态读取失败，请稍后重试",
+		})
+		return
 	}
 	responses.OK(c, gin.H{
 		"items":      items,
@@ -67,9 +74,10 @@ func (h *MemoryController) State(c *gin.Context) {
 		responses.OK(c, gin.H{"enabled": false, "inject": false})
 		return
 	}
+	// 与 List 口径一致：读不到就按关闭返回，不编造「已开启」
 	profile, err := h.memories.Profile(c.Request.Context(), current.ID)
 	if err != nil || profile == nil {
-		responses.OK(c, gin.H{"enabled": true, "inject": true})
+		responses.OK(c, gin.H{"enabled": false, "inject": false})
 		return
 	}
 	responses.OK(c, gin.H{"enabled": profile.Enabled, "inject": profile.Inject})
@@ -77,7 +85,8 @@ func (h *MemoryController) State(c *gin.Context) {
 
 // updateMemoryRequest 修改一条记忆。
 type updateMemoryRequest struct {
-	Text string `json:"text" binding:"required,max=400"`
+	// 与 memory.MaxItemRunes（200）保持一致；binding 标签不能引用常量，改动要同步
+	Text string `json:"text" binding:"required,max=200"`
 	Kind string `json:"kind"`
 }
 
@@ -98,8 +107,19 @@ func (h *MemoryController) Update(c *gin.Context) {
 		responses.Fail(c, responses.CodeInvalidArgument, "内容为空或过长")
 		return
 	}
-	if err := h.memories.Update(c.Request.Context(), current.ID, uint(id), req.Text, req.Kind); err != nil {
-		responses.Fail(c, responses.CodeInvalidArgument, "修改失败")
+	switch err := h.memories.Update(c.Request.Context(), current.ID, uint(id), req.Text, req.Kind); {
+	case err == nil:
+	case errors.Is(err, memory.ErrEmpty):
+		responses.Fail(c, responses.CodeInvalidArgument, "内容不能为空")
+		return
+	case errors.Is(err, memory.ErrTooLong):
+		responses.Fail(c, responses.CodeInvalidArgument, "内容过长，请精简后再保存")
+		return
+	case errors.Is(err, memory.ErrNotFound):
+		responses.Fail(c, responses.CodeInvalidArgument, "这条记忆已不存在")
+		return
+	default:
+		responses.Fail(c, responses.CodeInternal, "修改失败")
 		return
 	}
 	responses.OK(c, gin.H{"ok": true})

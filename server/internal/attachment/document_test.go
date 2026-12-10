@@ -1,6 +1,7 @@
 package attachment
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -98,7 +99,7 @@ func minimalPDF(text string) []byte {
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
 		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-		"<< /Length " + itoa(len(content)) + " >>\nstream\n" + content + "\nendstream",
+		"<< /Length " + strconv.Itoa(len(content)) + " >>\nstream\n" + content + "\nendstream",
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
 	}
 	var builder strings.Builder
@@ -106,19 +107,19 @@ func minimalPDF(text string) []byte {
 	offsets := make([]int, len(objects)+1)
 	for index, body := range objects {
 		offsets[index+1] = builder.Len()
-		builder.WriteString(itoa(index+1) + " 0 obj\n" + body + "\nendobj\n")
+		builder.WriteString(strconv.Itoa(index+1) + " 0 obj\n" + body + "\nendobj\n")
 	}
 	xref := builder.Len()
-	builder.WriteString("xref\n0 " + itoa(len(objects)+1) + "\n")
+	builder.WriteString("xref\n0 " + strconv.Itoa(len(objects)+1) + "\n")
 	builder.WriteString("0000000000 65535 f \n")
 	for index := 1; index <= len(objects); index++ {
-		value := itoa(offsets[index])
+		value := strconv.Itoa(offsets[index])
 		for len(value) < 10 {
 			value = "0" + value
 		}
 		builder.WriteString(value + " 00000 n \n")
 	}
-	builder.WriteString("trailer\n<< /Size " + itoa(len(objects)+1) + " /Root 1 0 R >>\n")
-	builder.WriteString("startxref\n" + itoa(xref) + "\n%%EOF\n")
+	builder.WriteString("trailer\n<< /Size " + strconv.Itoa(len(objects)+1) + " /Root 1 0 R >>\n")
+	builder.WriteString("startxref\n" + strconv.Itoa(xref) + "\n%%EOF\n")
 	return []byte(builder.String())
 }

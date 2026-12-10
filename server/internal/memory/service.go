@@ -156,8 +156,8 @@ func (s *Service) Prompt(ctx context.Context, userID uint) string {
 	return builder.String()
 }
 
-// Additions 是模型整理出的结果。
-type Additions struct {
+// Addition 是模型整理出的结果。
+type Addition struct {
 	Kind string `json:"kind"`
 	Text string `json:"text"`
 }
@@ -166,7 +166,7 @@ type Additions struct {
 //
 // 去重按「同类别 + 文本完全相同」判断；已有内容高度相似时直接跳过，
 // 避免同一件事反复堆成几十条。
-func (s *Service) Apply(ctx context.Context, userID, sourceConversationID uint, items []Additions) (int, error) {
+func (s *Service) Apply(ctx context.Context, userID, sourceConversationID uint, items []Addition) (int, error) {
 	if s == nil || userID == 0 || len(items) == 0 {
 		return 0, nil
 	}

@@ -18,10 +18,8 @@ import (
 
 // 业务错误。
 var (
-	ErrDisabled  = errors.New("通知功能未启用")
-	ErrNoVAPID   = errors.New("推送密钥未初始化")
-	ErrBadInput  = errors.New("订阅参数不合法")
-	ErrNoContent = errors.New("没有需要通知的内容")
+	ErrDisabled = errors.New("通知功能未启用")
+	ErrBadInput = errors.New("订阅参数不合法")
 )
 
 // Payload 是推给浏览器的通知内容，Service Worker 直接用它渲染。

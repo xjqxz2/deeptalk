@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"deeptalk/internal/memory"
@@ -97,10 +96,10 @@ func (s *Service) MemoryLoop(ctx context.Context) {
 // distillPending 处理一批待整理用户。
 func (s *Service) distillPending(ctx context.Context) {
 	// ticker 周期可能短于一批的处理耗时，防重入免得同一批被反复扫
-	if !memoryState.TryLock() {
+	if !s.memoryMu.TryLock() {
 		return
 	}
-	defer memoryState.Unlock()
+	defer s.memoryMu.Unlock()
 	users, err := s.memory.PendingUsers(ctx, memoryCooldown, memoryBatch)
 	if err != nil || len(users) == 0 {
 		return
@@ -238,7 +237,7 @@ func (s *Service) recentTranscript(ctx context.Context, userID uint, limit int) 
 //
 // 模型经常包一层 ```json 或加解释，所以不能直接 Unmarshal 整段：
 // 截取第一个 [ 到最后一个 ] 再解析。解析失败就当没有新增。
-func parseMemoryJSON(raw string) []memory.Additions {
+func parseMemoryJSON(raw string) []memory.Addition {
 	text := strings.TrimSpace(raw)
 	if start := strings.Index(text, "["); start >= 0 {
 		if end := strings.LastIndex(text, "]"); end > start {
@@ -249,31 +248,13 @@ func parseMemoryJSON(raw string) []memory.Additions {
 	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
 		return nil
 	}
-	out := make([]memory.Additions, 0, len(parsed))
+	out := make([]memory.Addition, 0, len(parsed))
 	for _, item := range parsed {
 		text := strings.TrimSpace(item.Text)
 		if text == "" {
 			continue
 		}
-		out = append(out, memory.Additions{Kind: item.Kind, Text: text})
+		out = append(out, memory.Addition{Kind: item.Kind, Text: text})
 	}
 	return out
 }
-
-// memoryMu 保证同一轮扫描不会重入（ticker 周期可能短于批量处理耗时）。
-type memoryGuard struct {
-	mu sync.Mutex
-}
-
-var memoryState = &memoryGuard{}
-
-// TryLock 供 distillPending 防重入。
-func (g *memoryGuard) TryLock() bool {
-	if g.mu.TryLock() {
-		return true
-	}
-	return false
-}
-
-// Unlock 释放。
-func (g *memoryGuard) Unlock() { g.mu.Unlock() }

@@ -2,6 +2,7 @@ package attachment
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -170,18 +171,5 @@ func clipText(text string) string {
 		return text
 	}
 	return string(runes[:MaxTextRunes]) + "\n\n…（内容过长，以上为前 " +
-		itoa(MaxTextRunes) + " 字）"
-}
-
-// itoa 是最小的整数转字符串，避免为了一处拼接引入 strconv。
-func itoa(value int) string {
-	if value == 0 {
-		return "0"
-	}
-	digits := make([]byte, 0, 8)
-	for value > 0 {
-		digits = append([]byte{byte('0' + value%10)}, digits...)
-		value /= 10
-	}
-	return string(digits)
+		strconv.Itoa(MaxTextRunes) + " 字）"
 }

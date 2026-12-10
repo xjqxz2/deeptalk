@@ -26,7 +26,7 @@ func newTestService(t *testing.T) *Service {
 func TestApplyAndPrompt(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
-	added, err := svc.Apply(ctx, 1, 10, []Additions{
+	added, err := svc.Apply(ctx, 1, 10, []Addition{
 		{Kind: KindProfile, Text: "在宁波做后端开发"},
 		{Kind: KindPrefer, Text: "喜欢简短直接的回复"},
 	})
@@ -50,9 +50,9 @@ func TestApplyAndPrompt(t *testing.T) {
 func TestApplyDedup(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
-	_, _ = svc.Apply(ctx, 1, 1, []Additions{{Kind: KindProfile, Text: "在宁波做后端开发"}})
+	_, _ = svc.Apply(ctx, 1, 1, []Addition{{Kind: KindProfile, Text: "在宁波做后端开发"}})
 	// 只差标点与空格，应当视为同一条
-	added, err := svc.Apply(ctx, 1, 1, []Additions{{Kind: KindProfile, Text: "在宁波做后端开发。"}})
+	added, err := svc.Apply(ctx, 1, 1, []Addition{{Kind: KindProfile, Text: "在宁波做后端开发。"}})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestApplyDedup(t *testing.T) {
 func TestInjectSwitchHidesPrompt(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
-	_, _ = svc.Apply(ctx, 2, 1, []Additions{{Kind: KindProfile, Text: "养了一只猫"}})
+	_, _ = svc.Apply(ctx, 2, 1, []Addition{{Kind: KindProfile, Text: "养了一只猫"}})
 	if svc.Prompt(ctx, 2) == "" {
 		t.Fatal("默认应当注入")
 	}
@@ -95,7 +95,7 @@ func TestInjectSwitchHidesPrompt(t *testing.T) {
 func TestAutoLearnIndependentFromInject(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
-	_, _ = svc.Apply(ctx, 7, 1, []Additions{{Kind: KindProfile, Text: "养了一只狗"}})
+	_, _ = svc.Apply(ctx, 7, 1, []Addition{{Kind: KindProfile, Text: "养了一只狗"}})
 	if err := svc.SetEnabled(ctx, 7, false); err != nil {
 		t.Fatalf("关闭自动学习失败: %v", err)
 	}
@@ -115,9 +115,9 @@ func TestAutoLearnIndependentFromInject(t *testing.T) {
 func TestLimitEvictsOldest(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
-	items := make([]Additions, 0, MaxItems+5)
+	items := make([]Addition, 0, MaxItems+5)
 	for i := 0; i < MaxItems+5; i++ {
-		items = append(items, Additions{Kind: KindOther, Text: "条目" + strings.Repeat("x", i+1)})
+		items = append(items, Addition{Kind: KindOther, Text: "条目" + strings.Repeat("x", i+1)})
 	}
 	if _, err := svc.Apply(ctx, 3, 1, items); err != nil {
 		t.Fatalf("批量写入失败: %v", err)
@@ -132,7 +132,7 @@ func TestLimitEvictsOldest(t *testing.T) {
 func TestUpdatePins(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
-	_, _ = svc.Apply(ctx, 4, 1, []Additions{{Kind: KindPrefer, Text: "偏好简短"}})
+	_, _ = svc.Apply(ctx, 4, 1, []Addition{{Kind: KindPrefer, Text: "偏好简短"}})
 	rows, _ := svc.List(ctx, 4)
 	if len(rows) != 1 {
 		t.Fatalf("准备数据失败")
@@ -153,7 +153,7 @@ func TestUpdatePins(t *testing.T) {
 func TestDeleteOwnership(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
-	_, _ = svc.Apply(ctx, 5, 1, []Additions{{Kind: KindOther, Text: "秘密"}})
+	_, _ = svc.Apply(ctx, 5, 1, []Addition{{Kind: KindOther, Text: "秘密"}})
 	rows, _ := svc.List(ctx, 5)
 	if err := svc.Delete(ctx, 6, rows[0].ID); err == nil {
 		t.Fatal("跨用户删除应当失败")
@@ -182,7 +182,7 @@ func TestNilServiceSafe(t *testing.T) {
 	if users, err := svc.PendingUsers(ctx, 0, 10); err != nil || users != nil {
 		t.Errorf("nil 服务 PendingUsers 应返回空: %v %v", users, err)
 	}
-	if _, err := svc.Apply(ctx, 1, 1, []Additions{{Kind: KindOther, Text: "x"}}); err != nil {
+	if _, err := svc.Apply(ctx, 1, 1, []Addition{{Kind: KindOther, Text: "x"}}); err != nil {
 		t.Errorf("nil 服务 Apply 不应报错: %v", err)
 	}
 }
@@ -196,13 +196,13 @@ func TestUserIsolation(t *testing.T) {
 	ctx := context.Background()
 
 	// 甲写了两条，乙写了一条
-	if _, err := svc.Apply(ctx, 1, 1, []Additions{
+	if _, err := svc.Apply(ctx, 1, 1, []Addition{
 		{Kind: KindProfile, Text: "甲：在宁波做后端"},
 		{Kind: KindPrefer, Text: "甲：喜欢简洁"},
 	}); err != nil {
 		t.Fatalf("甲写入失败: %v", err)
 	}
-	if _, err := svc.Apply(ctx, 2, 2, []Additions{
+	if _, err := svc.Apply(ctx, 2, 2, []Addition{
 		{Kind: KindProfile, Text: "乙：在上海做设计"},
 	}); err != nil {
 		t.Fatalf("乙写入失败: %v", err)
@@ -274,7 +274,7 @@ func TestUserIsolation(t *testing.T) {
 func TestStyleRenderedAsBehavior(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
-	if _, err := svc.Apply(ctx, 8, 1, []Additions{
+	if _, err := svc.Apply(ctx, 8, 1, []Addition{
 		{Kind: KindStyle, Text: "回答直接给结论，不要开场客套"},
 		{Kind: KindProfile, Text: "在宁波做后端开发"},
 	}); err != nil {
@@ -306,9 +306,9 @@ func TestStyleRenderedAsBehavior(t *testing.T) {
 func TestStyleCap(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
-	items := make([]Additions, 0, MaxStyleItems+6)
+	items := make([]Addition, 0, MaxStyleItems+6)
 	for i := 0; i < MaxStyleItems+6; i++ {
-		items = append(items, Additions{Kind: KindStyle, Text: "风格条目" + strings.Repeat("y", i+1)})
+		items = append(items, Addition{Kind: KindStyle, Text: "风格条目" + strings.Repeat("y", i+1)})
 	}
 	if _, err := svc.Apply(ctx, 9, 1, items); err != nil {
 		t.Fatalf("写入失败: %v", err)

@@ -121,6 +121,7 @@ type Service struct {
 	search      *search.Service     // 联网检索能力，可为空
 	attachments *attachment.Service // 图片附件能力
 	memory      *memory.Service     // 长期记忆（「小橘对你的了解」）；nil 表示未启用
+	memoryMu    sync.Mutex          // 记忆整理防重入（ticker 周期可能短于一批的处理耗时）
 	settings    *setting.Service    // 运行期设置（输出预算等）
 	cfg         Config              // 流式策略
 	compacting  sync.Map            // conversationID -> 正在压缩，避免重复触发
