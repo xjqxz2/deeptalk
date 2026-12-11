@@ -17,7 +17,7 @@ import {
   WarningOutlined,
 } from '@ant-design/icons-vue'
 import { del, formatNumber, formatPercent, formatTokens } from '@deeptalk/shared'
-import type { User, UserStats } from '@deeptalk/shared'
+import type { User, UserStats, UserPlan } from '@deeptalk/shared'
 import {
   exportUsers,
   fetchUserDetail,
@@ -280,10 +280,11 @@ async function onModelChange(modelId: number): Promise<void> {
 }
 
 /** 套餐调整（二次确认）。 */
-function onPlanChange(plan: 'free' | 'pro' | 'team' | 'unlimited'): void {
+function onPlanChange(plan: UserPlan): void {
   const user = selectedUser.value
   if (!user || user.plan === plan) return
-  const label = plan === 'free' ? '免费版' : plan === 'pro' ? '专业版' : plan === 'team' ? '团队版' : '无限版'
+  // 与后端 plans 表一致：旗舰版是 ultimate，没有 team 这个套餐
+  const label = plan === 'free' ? '免费版' : plan === 'pro' ? '专业版' : plan === 'ultimate' ? '旗舰版' : '无限版'
   Modal.confirm({
     title: `将套餐调整为「${label}」？`,
     content: '套餐会同时重置该账号的额度；已用量不会被清空。',

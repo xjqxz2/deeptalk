@@ -91,11 +91,7 @@ func (h *OverviewController) AuditLogs(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	items := make([]responses.AuditResponse, 0, len(logs))
-	for i := range logs {
-		items = append(items, responses.NewAudit(&logs[i]))
-	}
-	responses.OK(c, gin.H{"items": items})
+	responses.OK(c, responses.NewAuditLogListResponse(logs))
 }
 
 // UsageController 提供用量统计时间序列。
@@ -120,16 +116,5 @@ func (h *UsageController) Usage(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	var totalTokens, totalMessages int64
-	for _, item := range items {
-		totalTokens += item.Tokens
-		totalMessages += item.Messages
-	}
-	responses.OK(c, gin.H{
-		"days": items,
-		"totals": gin.H{
-			"tokens":   totalTokens,
-			"messages": totalMessages,
-		},
-	})
+	responses.OK(c, responses.NewUsageTimelineResponse(items))
 }

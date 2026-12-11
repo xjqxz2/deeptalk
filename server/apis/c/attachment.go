@@ -64,7 +64,7 @@ func (h *AttachmentController) Upload(c *gin.Context) {
 		}
 		return
 	}
-	responses.OK(c, gin.H{"attachment": asset.Info})
+	responses.OK(c, responses.NewAttachmentUploadResponse(asset.Info))
 }
 
 // Get 输出当前用户自己的图片。

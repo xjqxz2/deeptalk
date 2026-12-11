@@ -72,24 +72,12 @@ func (h *UserController) List(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	out := make([]responses.UserResponse, 0, len(items))
-	for i := range items {
-		resp := responses.NewUser(&items[i])
-		resp.ConversationCount = counts[items[i].ID]
-		out = append(out, resp)
-	}
 	stats, err := h.users.Stats(ctx)
 	if err != nil {
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{
-		"items":     out,
-		"total":     total,
-		"page":      query.Page,
-		"page_size": query.PageSize,
-		"stats":     stats,
-	})
+	responses.OK(c, responses.NewUserListResponse(items, counts, total, query.Page, query.PageSize, stats))
 }
 
 // Detail 返回单个账号详情；不包含任何对话正文。
@@ -112,11 +100,7 @@ func (h *UserController) Detail(c *gin.Context) {
 		return
 	}
 	usage := h.users.Usage(u)
-	resp := responses.NewUser(u)
-	resp.ConversationCount = conversations
-	resp.MessageCount = messages
-	resp.QuotaResetDays = usage.ResetDays
-	responses.OK(c, gin.H{"user": resp})
+	responses.OK(c, responses.NewUserDetailResponseWithCounts(u, conversations, messages, usage.ResetDays))
 }
 
 // UpdateQuota 调整账号额度。
@@ -144,7 +128,7 @@ func (h *UserController) UpdateQuota(c *gin.Context) {
 	}
 	recordAudit(c, h.audits, "user.quota", "user", id,
 		fmt.Sprintf("调整额度 %s → %s", formatTokens(oldQuota), formatTokens(u.QuotaTokens)))
-	responses.OK(c, gin.H{"user": responses.NewUser(u)})
+	responses.OK(c, responses.NewUserDetailResponse(u))
 }
 
 // UpdatePlan 调整账号套餐。
@@ -179,7 +163,7 @@ func (h *UserController) UpdatePlan(c *gin.Context) {
 		return
 	}
 	recordAudit(c, h.audits, "user.plan", "user", id, "调整套餐为 "+u.Plan)
-	responses.OK(c, gin.H{"user": responses.NewUser(u)})
+	responses.OK(c, responses.NewUserDetailResponse(u))
 }
 
 // ToggleDisabled 限制 / 恢复账号登录。
@@ -205,7 +189,7 @@ func (h *UserController) ToggleDisabled(c *gin.Context) {
 	} else {
 		recordAudit(c, h.audits, "user.enable", "user", id, "恢复登录 "+u.Email)
 	}
-	responses.OK(c, gin.H{"user": responses.NewUser(u)})
+	responses.OK(c, responses.NewUserDetailResponse(u))
 }
 
 // SetRole 设为 / 取消管理员。
@@ -230,7 +214,7 @@ func (h *UserController) SetRole(c *gin.Context) {
 	} else {
 		recordAudit(c, h.audits, "user.demote", "user", idReq.ID, "取消管理员 "+u.Email)
 	}
-	responses.OK(c, gin.H{"user": responses.NewUser(u)})
+	responses.OK(c, responses.NewUserDetailResponse(u))
 }
 
 // Delete 删除用户及其会话、计费数据。
@@ -259,7 +243,7 @@ func (h *UserController) Delete(c *gin.Context) {
 		return
 	}
 	recordAudit(c, h.audits, "user.delete", "user", id, "删除用户 "+u.Email)
-	responses.OK(c, gin.H{"deleted": true})
+	responses.OK(c, responses.NewDeleted())
 }
 
 // ResetPassword 重置密码并返回一次性密码。
@@ -281,10 +265,7 @@ func (h *UserController) ResetPassword(c *gin.Context) {
 		return
 	}
 	recordAudit(c, h.audits, "user.reset_password", "user", id, "重置密码 "+u.Email)
-	responses.OK(c, gin.H{
-		"password":     password,
-		"expires_hint": "仅显示一次，请立即转交用户",
-	})
+	responses.OK(c, responses.NewUserPasswordResetResponse(password))
 }
 
 // LogoutAll 强制退出账号全部设备。
@@ -327,7 +308,7 @@ func (h *UserController) Create(c *gin.Context) {
 		return
 	}
 	recordAudit(c, h.audits, "user.create", "user", u.ID, "创建账号 "+u.Email)
-	responses.OK(c, gin.H{"user": responses.NewUser(u)})
+	responses.OK(c, responses.NewUserDetailResponse(u))
 }
 
 // Export 导出账号 CSV；只含账号字段，不含对话正文。
@@ -414,5 +395,5 @@ func (h *UserController) SetModel(c *gin.Context) {
 		detail = "指定模型 ID " + strconv.FormatUint(uint64(req.ModelID), 10)
 	}
 	recordAudit(c, h.audits, "user.model", "user", idReq.ID, detail)
-	responses.OK(c, gin.H{"user": responses.NewUser(u)})
+	responses.OK(c, responses.NewUserDetailResponse(u))
 }

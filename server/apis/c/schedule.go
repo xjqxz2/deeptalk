@@ -30,11 +30,7 @@ func (h *ScheduleController) List(c *gin.Context) {
 		responses.Fail(c, responses.CodeInternal, "读取定时任务失败")
 		return
 	}
-	out := make([]responses.TaskResponse, 0, len(items))
-	for i := range items {
-		out = append(out, responses.NewTask(&items[i]))
-	}
-	responses.OK(c, gin.H{"items": out})
+	responses.OK(c, responses.NewTaskListResponse(items))
 }
 
 // Get 返回单条任务及其最近执行记录。
@@ -55,11 +51,7 @@ func (h *ScheduleController) Get(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	out := make([]responses.TaskRunResponse, 0, len(runs))
-	for i := range runs {
-		out = append(out, responses.NewTaskRun(&runs[i]))
-	}
-	responses.OK(c, gin.H{"task": responses.NewTask(task), "runs": out})
+	responses.OK(c, responses.NewTaskRunsResponse(task, runs))
 }
 
 // Stop 手动终止任务，之后不再触发。
@@ -75,7 +67,7 @@ func (h *ScheduleController) Stop(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"task": responses.NewTask(task)})
+	responses.OK(c, responses.NewTaskDetailResponse(task))
 }
 
 // Delete 删除任务及其执行记录。

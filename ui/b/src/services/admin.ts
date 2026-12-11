@@ -17,6 +17,7 @@ import type {
   UserStats,
   MemoItem,
   MemoStats,
+  UserPlan,
 } from '@deeptalk/shared'
 
 /** 厂商列表响应。 */
@@ -156,7 +157,7 @@ export function updateQuota(id: number, quotaTokens: number): Promise<{ user: Us
 }
 
 /** 调整套餐。 */
-export function updatePlan(id: number, plan: 'free' | 'pro' | 'team' | 'unlimited'): Promise<{ user: User }> {
+export function updatePlan(id: number, plan: UserPlan): Promise<{ user: User }> {
   return patch<{ user: User }>(`/b/users/${id}/plan`, { plan })
 }
 

@@ -36,7 +36,7 @@ func (h *StoreController) List(c *gin.Context) {
 		responses.Fail(c, responses.CodeInternal, "读取用量失败")
 		return
 	}
-	responses.OK(c, gin.H{"items": items, "usage": usage})
+	responses.OK(c, responses.NewStoreListResponse(items, usage))
 }
 
 // Get 返回某条记录的值。
@@ -59,7 +59,7 @@ func (h *StoreController) Get(c *gin.Context) {
 		responses.Fail(c, responses.CodeInternal, "读取失败")
 		return
 	}
-	responses.OK(c, gin.H{"key": key, "value": value, "note": note})
+	responses.OK(c, responses.NewStoreEntryResponse(key, value, note))
 }
 
 // Delete 删除一条记录。

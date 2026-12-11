@@ -61,12 +61,9 @@ func (h *AuthController) WeChatLogin(c *gin.Context) {
 		return
 	}
 	middleware.SetSessionCookie(c, h.cfg, token)
-	payload := gin.H{
-		"user":  responses.NewUser(current),
-		"token": token,
-	}
-	h.attachSignKey(c, token, payload)
-	responses.OK(c, payload)
+	out := responses.NewAuthSessionResponse(current, token)
+	out.SignKeyID, out.SignKey = h.attachSignKey(c, token)
+	responses.OK(c, out)
 }
 
 // UpdateProfile 更新昵称与头像（小程序端在授权后调用）。
@@ -82,7 +79,7 @@ func (h *AuthController) UpdateProfile(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"user": responses.NewUser(updated)})
+	responses.OK(c, responses.NewCurrentUserResponse(updated))
 }
 
 // CompleteProfile 补全邮箱与密码：补全后可用邮箱在 PC / PWA 端登录。
@@ -98,7 +95,7 @@ func (h *AuthController) CompleteProfile(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"user": responses.NewUser(updated)})
+	responses.OK(c, responses.NewCurrentUserResponse(updated))
 }
 
 // wechatLoginMessage 把微信侧错误翻译成可以照着做的提示。
@@ -140,27 +137,30 @@ func (h *AuthController) BindWeChat(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"bound": true})
+	responses.OK(c, responses.NewWeChatBindResponse())
 }
 
-// attachSignKey 把本次会话的签名密钥放进响应：密钥由服务端主密钥派生，
+// attachSignKey 取本次会话的签名密钥：密钥由服务端主密钥派生，
 // 客户端只用于给写请求签名，服务端不存明文。
-func (h *AuthController) attachSignKey(c *gin.Context, token string, payload gin.H) {
+//
+// 返回空串表示签名功能未启用或派生失败；两个字段都带 omitempty，
+// 因此这种情况下响应里不会出现 sign_key_id / sign_key，与旧实现一致。
+func (h *AuthController) attachSignKey(c *gin.Context, token string) (keyID, key string) {
 	if h.sign == nil || h.sign.Disabled() {
-		return
+		return "", ""
 	}
-	keyID, err := h.users.SessionSignKey(c.Request.Context(), token)
-	if err != nil || keyID == "" {
-		return
+	id, err := h.users.SessionSignKey(c.Request.Context(), token)
+	if err != nil || id == "" {
+		return "", ""
 	}
-	payload["sign_key_id"] = keyID
-	payload["sign_key"] = hex.EncodeToString(h.sign.DeriveKey(keyID))
+	return id, hex.EncodeToString(h.sign.DeriveKey(id))
 }
 
 // SignKey 重新下发当前会话的签名密钥（刷新页面后客户端内存丢失时用）。
 func (h *AuthController) SignKey(c *gin.Context) {
 	if h.sign == nil || h.sign.Disabled() {
-		responses.OK(c, gin.H{})
+		// 签名功能关闭时回空对象：前端只在启用签名的部署里读这两个字段
+		responses.OK(c, responses.NewSignKeyResponse("", ""))
 		return
 	}
 	keyID, err := h.users.SessionSignKey(c.Request.Context(), middleware.SessionToken(c))
@@ -168,10 +168,7 @@ func (h *AuthController) SignKey(c *gin.Context) {
 		responses.Fail(c, responses.CodeUnauthenticated, "登录已失效，请重新登录")
 		return
 	}
-	responses.OK(c, gin.H{
-		"sign_key_id": keyID,
-		"sign_key":    hex.EncodeToString(h.sign.DeriveKey(keyID)),
-	})
+	responses.OK(c, responses.NewSignKeyResponse(keyID, hex.EncodeToString(h.sign.DeriveKey(keyID))))
 }
 
 // Config 返回注册开关等公开配置，供登录 / 注册页使用。
@@ -182,12 +179,12 @@ func (h *AuthController) Config(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{
-		"allow_registration": allow,
-		"has_users":          count > 0,
-		"site_name":          h.settings.Get(c.Request.Context(), setting.KeySiteName, "小橘"),
-		"web_search_enabled": h.searchEnabled,
-	})
+	responses.OK(c, responses.NewAuthConfigResponse(
+		allow,
+		count > 0,
+		h.settings.Get(c.Request.Context(), setting.KeySiteName, "小橘"),
+		h.searchEnabled,
+	))
 }
 
 // Register 注册并直接登录。
@@ -207,7 +204,7 @@ func (h *AuthController) Register(c *gin.Context) {
 	}
 	middleware.SetSessionCookie(c, h.cfg, token)
 	// token 同时下发给小程序 / APP：它们无法可靠保存 Cookie
-	responses.OK(c, gin.H{"user": responses.NewUser(u), "token": token})
+	responses.OK(c, responses.NewAuthSessionResponse(u, token))
 }
 
 // Login 校验账号密码并签发会话。
@@ -224,9 +221,9 @@ func (h *AuthController) Login(c *gin.Context) {
 		return
 	}
 	middleware.SetSessionCookie(c, h.cfg, token)
-	payload := gin.H{"user": responses.NewUser(u), "token": token}
-	h.attachSignKey(c, token, payload)
-	responses.OK(c, payload)
+	out := responses.NewAuthSessionResponse(u, token)
+	out.SignKeyID, out.SignKey = h.attachSignKey(c, token)
+	responses.OK(c, out)
 }
 
 // Logout 退出登录并撤销当前会话。
@@ -246,7 +243,7 @@ func (h *AuthController) Me(c *gin.Context) {
 		responses.Fail(c, responses.CodeUnauthenticated, "登录已失效，请重新登录")
 		return
 	}
-	responses.OK(c, gin.H{"user": responses.NewUser(current)})
+	responses.OK(c, responses.NewCurrentUserResponse(current))
 }
 
 // ChangePassword 修改密码；成功后撤销全部会话并清除 Cookie。
@@ -292,7 +289,7 @@ func (h *AuthController) Usage(c *gin.Context) {
 // Plans 返回启用的套餐列表（登录页与用量卡片展示）。
 func (h *AuthController) Plans(c *gin.Context) {
 	if h.billing == nil {
-		responses.OK(c, gin.H{"items": []any{}})
+		responses.OK(c, responses.NewAvailablePlansResponse(nil))
 		return
 	}
 	items, err := h.billing.Plans(c.Request.Context())
@@ -300,7 +297,7 @@ func (h *AuthController) Plans(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"items": items})
+	responses.OK(c, responses.NewAvailablePlansResponse(items))
 }
 
 // Models 返回 C 端可选择的模型（仅启用项）。
@@ -310,15 +307,11 @@ func (h *AuthController) Models(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	out := make([]responses.ModelResponse, 0, len(items))
-	for i := range items {
-		out = append(out, responses.NewModel(&items[i]))
-	}
 	// pinned_model_id 让前端把模型选择器锁住：管理员指定了模型时，
 	// 用户选别的也不生效，不如直接把当前模型显示出来并置灰，避免「选了没反应」。
 	pinned := uint(0)
 	if current := middleware.CurrentUser(c); current != nil {
 		pinned = current.PinnedModelID
 	}
-	responses.OK(c, gin.H{"items": out, "pinned_model_id": pinned})
+	responses.OK(c, responses.NewAvailableModelsResponse(items, pinned))
 }

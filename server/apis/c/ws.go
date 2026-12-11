@@ -136,9 +136,9 @@ func (h *WSController) Conn(c *gin.Context) {
 			}
 			response := wsFrame{Type: "interjection_queued"}
 			if err != nil {
-				response = wsFrame{Type: "error", Payload: gin.H{"message": err.Error(), "code": 3005}}
+				response = wsFrame{Type: "error", Payload: StreamErrorPayload{Message: err.Error(), Code: 3005}}
 			} else {
-				response.Payload = gin.H{"id": item.ID, "content": item.Content}
+				response.Payload = InterjectionQueuedPayload{ID: item.ID, Content: item.Content}
 			}
 			_ = write(response)
 		case "stop":
@@ -149,12 +149,12 @@ func (h *WSController) Conn(c *gin.Context) {
 			busy := running
 			streamMu.Unlock()
 			if busy {
-				_ = write(wsFrame{Type: "error", Payload: gin.H{"message": "当前对话正在生成，请先停止", "code": 3002}})
+				_ = write(wsFrame{Type: "error", Payload: StreamErrorPayload{Message: "当前对话正在生成，请先停止", Code: 3002}})
 				continue
 			}
 			conversationID, resolveErr := h.chats.ResolveRef(connCtx, current.ID, req.ConversationID)
 			if resolveErr != nil {
-				_ = write(wsFrame{Type: "error", Payload: gin.H{"message": "会话不存在或无权访问", "code": 3003}})
+				_ = write(wsFrame{Type: "error", Payload: StreamErrorPayload{Message: "会话不存在或无权访问", Code: 3003}})
 				continue
 			}
 			streamCtx, cancel := context.WithCancel(connCtx)
@@ -170,13 +170,13 @@ func (h *WSController) Conn(c *gin.Context) {
 				for {
 					err := h.chats.Stream(ctx, current.ID, convID, in, emit)
 					if err != nil {
-						_ = write(wsFrame{Type: "error", Payload: gin.H{"message": err.Error(), "code": 3001}})
+						_ = write(wsFrame{Type: "error", Payload: StreamErrorPayload{Message: err.Error(), Code: 3001}})
 						break
 					}
 					// 本轮结束后检查是否有插话：有就接着在同一连接里生成
 					next, ok, popErr := h.chats.PopInterjection(ctx, current.ID, convID)
 					if popErr != nil || !ok {
-						_ = write(wsFrame{Type: "done", Payload: gin.H{"status": "complete"}})
+						_ = write(wsFrame{Type: "done", Payload: StreamDonePayload{Status: "complete"}})
 						break
 					}
 					in = chat.StreamInput{
@@ -200,7 +200,7 @@ func (h *WSController) Conn(c *gin.Context) {
 				Platform:      wsPlatform(c, req.Platform),
 			}, streamCtx)
 		default:
-			_ = write(wsFrame{Type: "error", Payload: gin.H{"message": "未知的指令类型", "code": 3004}})
+			_ = write(wsFrame{Type: "error", Payload: StreamErrorPayload{Message: "未知的指令类型", Code: 3004}})
 		}
 	}
 }

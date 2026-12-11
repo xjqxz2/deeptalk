@@ -53,7 +53,7 @@ func (h *MemoController) Create(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"memo": responses.NewMemo(item)})
+	responses.OK(c, responses.NewMemoDetailResponse(item))
 }
 
 // Update 修改一条灵感录。
@@ -77,7 +77,7 @@ func (h *MemoController) Update(c *gin.Context) {
 		writeMemoError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"memo": responses.NewMemo(item)})
+	responses.OK(c, responses.NewMemoDetailResponse(item))
 }
 
 // Delete 删除一条灵感录。
@@ -91,7 +91,7 @@ func (h *MemoController) Delete(c *gin.Context) {
 		writeMemoError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"deleted": true})
+	responses.OK(c, responses.NewMemoDeleteResponse())
 }
 
 // writeMemoError 把灵感录领域错误翻译成响应码。

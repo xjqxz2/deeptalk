@@ -12,7 +12,7 @@ export interface Envelope<T> {
 
 /** 角色与套餐。 */
 export type UserRole = 'admin' | 'user'
-export type UserPlan = 'free' | 'pro' | 'team' | 'unlimited'
+export type UserPlan = 'free' | 'pro' | 'ultimate' | 'unlimited'
 
 /** C / B 端共用的账号结构。 */
 export interface User {

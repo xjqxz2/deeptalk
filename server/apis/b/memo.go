@@ -68,5 +68,5 @@ func (h *MemoController) Delete(c *gin.Context) {
 		return
 	}
 	recordAudit(c, h.audits, "memo.delete", "memo", req.ID, "删除灵感")
-	responses.OK(c, gin.H{"deleted": true})
+	responses.OK(c, responses.NewDeleted())
 }

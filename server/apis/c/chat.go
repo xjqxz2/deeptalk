@@ -46,11 +46,7 @@ func (h *ChatController) List(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	out := make([]responses.ConversationResponse, 0, len(items))
-	for i := range items {
-		out = append(out, responses.NewConversation(&items[i]))
-	}
-	responses.OK(c, gin.H{"items": out})
+	responses.OK(c, responses.NewConversationListResponse(items))
 }
 
 // Create 新建会话。
@@ -66,7 +62,7 @@ func (h *ChatController) Create(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"conversation": responses.NewConversationDetail(conv)})
+	responses.OK(c, responses.NewConversationDetailResponse(conv))
 }
 
 // Get 返回会话详情与全部消息。
@@ -82,17 +78,9 @@ func (h *ChatController) Get(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	out := make([]responses.MessageResponse, 0, len(messages))
-	for i := range messages {
-		out = append(out, responses.NewMessage(&messages[i]))
-	}
-	responses.OK(c, gin.H{
-		"conversation": responses.NewConversationDetail(conv),
-		"messages":     out,
-	})
+	responses.OK(c, responses.NewConversationMessagesResponse(conv, messages))
 }
 
-// Rename 重命名会话。
 // Messages 增量拉取会话消息：带 after_id 时只返回更大的 ID。
 // 前端在会话页定时轮询，用于「定时任务跑完后对话里自动出现新消息」。
 func (h *ChatController) Messages(c *gin.Context) {
@@ -113,13 +101,10 @@ func (h *ChatController) Messages(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	out := make([]responses.MessageResponse, 0, len(messages))
-	for i := range messages {
-		out = append(out, responses.NewMessage(&messages[i]))
-	}
-	responses.OK(c, gin.H{"messages": out})
+	responses.OK(c, responses.NewMessageListResponse(messages))
 }
 
+// Rename 重命名会话；标题长度校验由 ConversationRenameRequest 完成。
 func (h *ChatController) Rename(c *gin.Context) {
 	current := middleware.CurrentUser(c)
 	id, err := h.chats.ResolveRef(c.Request.Context(), current.ID, c.Param("id"))
@@ -137,7 +122,7 @@ func (h *ChatController) Rename(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"conversation": responses.NewConversationDetail(conv)})
+	responses.OK(c, responses.NewConversationDetailResponse(conv))
 }
 
 // Delete 删除会话。
@@ -176,7 +161,7 @@ func (h *ChatController) BatchDelete(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"deleted": len(deleted), "ids": deleted})
+	responses.OK(c, responses.NewConversationBatchDeleteResponse(deleted))
 }
 
 // clientPlatform 读取客户端声明的平台标识，用于小程序端的内容安全校验。
@@ -331,22 +316,22 @@ func (h *ChatController) generate(ctx context.Context, run *streamRun, key strin
 			// 本轮异常（用户停止 / 上游报错）时，队列里的插话不会再被处理：
 			// 取出来并告知前端，避免界面永久停在「排队中」。
 			if next, ok, _ := h.chats.PopInterjection(ctx, userID, conversationID); ok && next != nil {
-				_ = publish("notice", gin.H{
-					"message":      "插话未处理，请重新发送",
-					"interjection": next.Content,
+				_ = publish("notice", StreamNoticePayload{
+					Message:      "插话未处理，请重新发送",
+					Interjection: next.Content,
 				})
 			}
 			if ctx.Err() != nil {
-				_ = publish("error", gin.H{"message": "生成已停止"})
-				_ = publish("done", gin.H{"status": "stopped"})
+				_ = publish("error", StreamErrorPayload{Message: "生成已停止"})
+				_ = publish("done", StreamDonePayload{Status: "stopped"})
 				return
 			}
 			// 关键：生成前的失败（额度、模型、合规、附件）不推任何事件时，
 			// 前端收不到 done 也收不到 error，只会当成断网无限重连。
 			// 这里必须把原因明确告诉前端。
 			slog.Warn("generation rejected", "conversation_id", conversationID, "error", err)
-			_ = publish("error", gin.H{"code": 3001, "message": chat.StreamErrorText(err)})
-			_ = publish("done", gin.H{"status": "error"})
+			_ = publish("error", StreamErrorPayload{Code: 3001, Message: chat.StreamErrorText(err)})
+			_ = publish("done", StreamDonePayload{Status: "error"})
 			return
 		}
 		// 生成期间用户可能插了话：当前轮结束后接着处理，不打断连接
@@ -376,7 +361,7 @@ func (h *ChatController) StreamState(c *gin.Context) {
 		return
 	}
 	running, seq := h.hub.state(h.hub.key(current.ID, id))
-	responses.OK(c, gin.H{"running": running, "seq": seq})
+	responses.OK(c, responses.NewStreamStateResponse(running, seq))
 }
 
 // Stop 取消当前会话正在进行的生成。
@@ -392,7 +377,7 @@ func (h *ChatController) Stop(c *gin.Context) {
 	if run != nil {
 		run.cancelRun()
 	}
-	responses.OK(c, gin.H{"stopped": run != nil})
+	responses.OK(c, responses.NewStreamStopResponse(run != nil))
 }
 
 // Interject 在生成过程中插入一句话：先入队，等当前轮结束后由同一条流继续处理。
@@ -413,7 +398,7 @@ func (h *ChatController) Interject(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"queued": true, "id": item.ID, "content": item.Content})
+	responses.OK(c, responses.NewInterjectionQueuedResponse(item))
 }
 
 // Feedback 记录消息赞 / 踩。

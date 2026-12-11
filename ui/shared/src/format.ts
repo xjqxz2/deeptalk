@@ -10,10 +10,13 @@ dayjs.extend(relativeTime)
 dayjs.locale('zh-cn')
 
 /** 套餐展示文案。 */
+// 套餐编码必须与后端 plans 表一致：free / pro / ultimate / unlimited。
+// 历史上这里有个 team，而后端种子数据里根本没有这个套餐，
+// 导致后台选「团队版」后端回「套餐不存在」、真正的「旗舰版」反而选不到。
 export const PLAN_LABELS: Record<string, string> = {
   free: '免费版',
   pro: '专业版',
-  team: '团队版',
+  ultimate: '旗舰版',
   unlimited: '无限版',
 }
 
@@ -23,11 +26,17 @@ export const ROLE_LABELS: Record<string, string> = {
   user: '普通用户',
 }
 
-/** 套餐额度文案，与后端默认额度一致。 */
+/**
+ * 各套餐默认的 tokens 额度（单位：个），用于新建用户时预填额度。
+ *
+ * 注意：这是**历史遗留的 token 口径**，后端计费已改成「请求次数三窗口」，
+ * 这里的值现在只作为建号时的初始 quota_tokens 预填，不再代表实际限额。
+ * 0 表示不限。
+ */
 export const PLAN_QUOTAS: Record<string, number> = {
   free: 4_000_000,
   pro: 20_000_000,
-  team: 50_000_000,
+  ultimate: 50_000_000,
   unlimited: 0,
 }
 

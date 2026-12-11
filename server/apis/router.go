@@ -79,7 +79,7 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 	router.Use(middleware.CORS(cfg.AllowedOrigins))
 
 	router.GET("/healthz", func(c *gin.Context) {
-		responses.OK(c, gin.H{"status": "ok"})
+		responses.OK(c, responses.HealthOK())
 	})
 
 	auth := middleware.Auth(deps.Users, cfg.Auth)

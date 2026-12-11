@@ -27,7 +27,7 @@ func (h *BillingController) List(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"items": items})
+	responses.OK(c, responses.NewPlanListResponse(items))
 }
 
 // Update 更新单个套餐的限额。
@@ -51,5 +51,5 @@ func (h *BillingController) Update(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"plan": plan})
+	responses.OK(c, responses.NewPlanUpdateResponse(&plan))
 }

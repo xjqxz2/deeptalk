@@ -21,13 +21,13 @@ func (h *ChatController) GetShare(c *gin.Context) {
 	share, err := h.chats.CurrentShare(c.Request.Context(), current.ID, id)
 	if err != nil {
 		if errors.Is(err, chat.ErrShareNotFound) {
-			responses.OK(c, gin.H{"share": nil})
+			responses.OK(c, responses.NewConversationShareResponse(nil))
 			return
 		}
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"share": responses.NewShare(share)})
+	responses.OK(c, responses.NewConversationShareResponse(share))
 }
 
 // CreateShare 创建（或复用）分享链接。
@@ -43,7 +43,7 @@ func (h *ChatController) CreateShare(c *gin.Context) {
 		responses.FromError(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"share": responses.NewShare(share)})
+	responses.OK(c, responses.NewConversationShareResponse(share))
 }
 
 // RevokeShare 撤销分享，旧链接立即失效。

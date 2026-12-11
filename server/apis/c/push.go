@@ -32,13 +32,13 @@ func NewPushController(svc *push.Service, presence *push.Presence) *PushControll
 // 不要让客户端看到一屏报错。
 func (h *PushController) Config(c *gin.Context) {
 	if h.push == nil {
-		responses.OK(c, gin.H{"enabled": false, "public_key": ""})
+		responses.OK(c, responses.NewPushConfigResponse(false, "", nil))
 		return
 	}
 	key, err := h.push.PublicKey(c.Request.Context())
 	if err != nil {
 		_ = c.Error(err)
-		responses.OK(c, gin.H{"enabled": false, "public_key": ""})
+		responses.OK(c, responses.NewPushConfigResponse(false, "", nil))
 		return
 	}
 	current := middleware.CurrentUser(c)
@@ -46,7 +46,7 @@ func (h *PushController) Config(c *gin.Context) {
 	if current != nil {
 		subscribed, _ = h.push.Subscribed(c.Request.Context(), current.ID)
 	}
-	responses.OK(c, gin.H{"enabled": true, "public_key": key, "subscribed": subscribed})
+	responses.OK(c, responses.NewPushConfigResponse(true, key, &subscribed))
 }
 
 // subscribeRequest 是浏览器订阅对象的投影。
@@ -77,7 +77,7 @@ func (h *PushController) Subscribe(c *gin.Context) {
 		responses.Fail(c, responses.CodeInvalidArgument, "订阅失败，请重试")
 		return
 	}
-	responses.OK(c, gin.H{"subscribed": true})
+	responses.OK(c, responses.NewPushSubscriptionResponse(true))
 }
 
 // Unsubscribe 删除订阅。
@@ -104,7 +104,7 @@ func (h *PushController) Unsubscribe(c *gin.Context) {
 		responses.Fail(c, responses.CodeInvalidArgument, "退订失败")
 		return
 	}
-	responses.OK(c, gin.H{"subscribed": false})
+	responses.OK(c, responses.NewPushSubscriptionResponse(false))
 }
 
 // presenceRequest 是可见性上报。
@@ -118,16 +118,16 @@ type presenceRequest struct {
 func (h *PushController) Presence(c *gin.Context) {
 	current := middleware.CurrentUser(c)
 	if current == nil {
-		responses.OK(c, gin.H{"ok": true})
+		responses.OK(c, responses.NewOK())
 		return
 	}
 	var req presenceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		responses.OK(c, gin.H{"ok": true})
+		responses.OK(c, responses.NewOK())
 		return
 	}
 	if h.presence != nil {
 		h.presence.SetHidden(current.ID, req.Hidden)
 	}
-	responses.OK(c, gin.H{"ok": true})
+	responses.OK(c, responses.NewOK())
 }

@@ -39,17 +39,17 @@ func NewAppsController(apps AppLister) *AppsController {
 func (h *AppsController) List(c *gin.Context) {
 	current := middleware.CurrentUser(c)
 	if h.apps == nil {
-		responses.OK(c, gin.H{"items": []deepapps.AppSummary{}, "enabled": false, "message": "应用管理器未启用"})
+		responses.OK(c, responses.NewAppListResponse(nil, false, "应用管理器未启用"))
 		return
 	}
 
 	items, err := h.apps.ListApps(c.Request.Context(), current.ID)
 	if err != nil {
 		_ = c.Error(err)
-		responses.OK(c, gin.H{"items": []deepapps.AppSummary{}, "enabled": false, "message": "应用管理器暂不可用"})
+		responses.OK(c, responses.NewAppListResponse(nil, false, "应用管理器暂不可用"))
 		return
 	}
-	responses.OK(c, gin.H{"items": items, "enabled": true})
+	responses.OK(c, responses.NewAppListResponse(items, true, ""))
 }
 
 // renameRequest 是改名入参。
@@ -75,7 +75,7 @@ func (h *AppsController) Rename(c *gin.Context) {
 		responses.Fail(c, responses.CodeInvalidArgument, "改名失败：应用不存在或无权操作")
 		return
 	}
-	responses.OK(c, gin.H{"app_id": c.Param("id"), "name": req.Name})
+	responses.OK(c, responses.NewAppRenameResponse(c.Param("id"), req.Name))
 }
 
 // Delete 删除应用（容器 + 数据卷 + 镜像 + 源码），不可恢复。
@@ -92,7 +92,7 @@ func (h *AppsController) Delete(c *gin.Context) {
 		responses.Fail(c, responses.CodeInvalidArgument, "删除失败：应用不存在或无权操作")
 		return
 	}
-	responses.OK(c, gin.H{"app_id": appID, "deleted": true})
+	responses.OK(c, responses.NewAppDeleteResponse(appID))
 }
 
 // Stop 停止应用。
@@ -107,7 +107,7 @@ func (h *AppsController) Stop(c *gin.Context) {
 		responses.Fail(c, responses.CodeInvalidArgument, "停止失败：应用不存在或无权操作")
 		return
 	}
-	responses.OK(c, gin.H{"app_id": c.Param("id"), "stopped": true})
+	responses.OK(c, responses.NewAppStopResponse(c.Param("id")))
 }
 
 // Start 启动应用。
@@ -122,5 +122,5 @@ func (h *AppsController) Start(c *gin.Context) {
 		responses.Fail(c, responses.CodeInvalidArgument, "启动失败：应用不存在或无权操作")
 		return
 	}
-	responses.OK(c, gin.H{"app_id": c.Param("id"), "started": true})
+	responses.OK(c, responses.NewAppStartResponse(c.Param("id")))
 }

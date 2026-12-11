@@ -3,6 +3,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { ApiError, PLAN_QUOTAS } from '@deeptalk/shared'
+import type { UserPlan } from '@deeptalk/shared'
 import { createUser } from '@/services/admin'
 
 const open = defineModel<boolean>('open', { default: false })
@@ -15,7 +16,7 @@ const form = reactive({
   email: '',
   password: '',
   nickname: '',
-  plan: 'free' as 'free' | 'pro' | 'team' | 'unlimited',
+  plan: 'free' as UserPlan,
   quotaM: 4,
 })
 
@@ -41,7 +42,7 @@ watch(open, (value) => {
 })
 
 /** 切换套餐时同步默认额度。 */
-function onPlanChange(plan: 'free' | 'pro' | 'team' | 'unlimited'): void {
+function onPlanChange(plan: UserPlan): void {
   form.plan = plan
   form.quotaM = (PLAN_QUOTAS[plan] ?? 4_000_000) / 1_000_000
 }

@@ -6,7 +6,7 @@
 import { computed } from 'vue'
 import { KeyOutlined, LockOutlined, LogoutOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons-vue'
 import { formatDate, formatLastLogin, formatPercent, formatTokens, planLabel, roleLabel } from '@deeptalk/shared'
-import type { User } from '@deeptalk/shared'
+import type { User, UserPlan } from '@deeptalk/shared'
 
 const props = defineProps<{
   user: User | null
@@ -20,16 +20,24 @@ const emit = defineEmits<{
   (event: 'reset'): void
   (event: 'logout-all'): void
   (event: 'toggle-disabled', disabled: boolean): void
-  (event: 'change-plan', plan: 'free' | 'pro' | 'team' | 'unlimited'): void
+  (event: 'change-plan', plan: UserPlan): void
   (event: 'change-model', modelId: number): void
   (event: 'close'): void
 }>()
 
-const planOptions = [
-  { label: '免费版 · 4M tokens / 月', value: 'free' },
-  { label: '专业版 · 20M tokens / 月', value: 'pro' },
-  { label: '团队版 · 50M tokens / 月', value: 'team' },
-  { label: '无限版 · 不限 tokens', value: 'unlimited' },
+/**
+ * 套餐选项。
+ *
+ * 编码必须与后端 plans 表一致（free / pro / ultimate / unlimited）：
+ * 以前这里写的是 team，而后端种子数据是 ultimate，
+ * 结果「旗舰版」选不到、选「团队版」后端直接回「套餐不存在」。
+ * 说明文字也改成实际的计费口径（每月请求次数），不再是旧的 tokens 额度。
+ */
+const planOptions: { label: string; value: UserPlan }[] = [
+  { label: '免费版 · 每月 200 次', value: 'free' },
+  { label: '专业版 · 每月 1000 次', value: 'pro' },
+  { label: '旗舰版 · 每月 5000 次', value: 'ultimate' },
+  { label: '无限版 · 不限次数', value: 'unlimited' },
 ]
 
 const user = computed(() => props.user)
@@ -44,7 +52,7 @@ const status = computed(() => {
 })
 
 /** 套餐切换：父组件负责确认与请求。 */
-function onPlanChange(value: 'free' | 'pro' | 'team' | 'unlimited'): void {
+function onPlanChange(value: UserPlan): void {
   emit('change-plan', value)
 }
 

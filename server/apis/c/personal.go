@@ -50,11 +50,7 @@ func (h *PersonalController) ListMCP(c *gin.Context) {
 		responses.Fail(c, responses.CodeInternal, "读取列表失败")
 		return
 	}
-	out := make([]responses.MCPServerResponse, 0, len(items))
-	for i := range items {
-		out = append(out, responses.NewMCPServer(&items[i]))
-	}
-	responses.OK(c, gin.H{"items": out})
+	responses.OK(c, responses.NewMCPServerListResponse(items))
 }
 
 // CreateMCP 新建 MCP 服务器。
@@ -76,7 +72,7 @@ func (h *PersonalController) CreateMCP(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"server": responses.NewMCPServer(item)})
+	responses.OK(c, responses.NewMCPServerDetailResponse(item))
 }
 
 // UpdateMCP 修改 MCP 服务器。
@@ -103,7 +99,7 @@ func (h *PersonalController) UpdateMCP(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"server": responses.NewMCPServer(item)})
+	responses.OK(c, responses.NewMCPServerDetailResponse(item))
 }
 
 // DeleteMCP 物理删除 MCP 服务器。
@@ -135,7 +131,7 @@ func (h *PersonalController) TestMCP(c *gin.Context) {
 		responses.Fail(c, responses.CodeInvalidArgument, "连接失败："+err.Error())
 		return
 	}
-	responses.OK(c, gin.H{"tools": tools})
+	responses.OK(c, responses.NewMCPToolsResponse(tools))
 }
 
 // ListSkills 返回当前用户的 Skill 列表。
@@ -147,11 +143,7 @@ func (h *PersonalController) ListSkills(c *gin.Context) {
 		responses.Fail(c, responses.CodeInternal, "读取列表失败")
 		return
 	}
-	out := make([]responses.SkillResponse, 0, len(items))
-	for i := range items {
-		out = append(out, responses.NewSkill(&items[i]))
-	}
-	responses.OK(c, gin.H{"items": out})
+	responses.OK(c, responses.NewSkillListResponse(items))
 }
 
 // UploadSkill 接收 .zip 并解析成 Skill。
@@ -183,7 +175,7 @@ func (h *PersonalController) UploadSkill(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"skill": responses.NewSkill(item)})
+	responses.OK(c, responses.NewSkillDetailResponse(item))
 }
 
 // UpdateSkill 修改名称或开关。
@@ -204,7 +196,7 @@ func (h *PersonalController) UpdateSkill(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	responses.OK(c, gin.H{"skill": responses.NewSkill(item)})
+	responses.OK(c, responses.NewSkillDetailResponse(item))
 }
 
 // DeleteSkill 物理删除 Skill。
