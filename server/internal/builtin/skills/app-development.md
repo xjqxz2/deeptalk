@@ -121,6 +121,42 @@ th { color: var(--muted); font-weight: 500; }
 如果这个应用将来可能被自动化调用（定时任务、别的应用），就把读写逻辑收在一个地方，
 接口形状保持稳定——将来接 MCP 或换成 HTTP 接口时不用重写。
 
+### 应用对外暴露 MCP 时的命名（强制）
+
+如果这个应用要对外提供 MCP 工具，**工具名必须带 `app_` 前缀，并且写成三段**：
+
+```
+app_<应用短名>_<动作>
+```
+
+例如应用叫「账本」（ledger），导出工具就叫：
+
+- `app_ledger_add`（记一笔）
+- `app_ledger_list`（查列表）
+- `app_ledger_delete`（删一条）
+
+**不许做的事：**
+
+1. **不许占用系统工具名**。下面这些名字已经被平台占了，应用再叫就是抢平台能力，
+   会被平台直接忽略，最终表现是「功能写了却调不到」：
+
+   `web_search`、`browser`、`render_ui`、`memo_save`、`memo_search`、
+   `schedule_task`、`user_store`，以及全部 `app_` 开头的**两段**管理名：
+   `app_create`、`app_deploy`、`app_get`、`app_list`、`app_logs`、`app_put_files`、
+   `app_start`、`app_stop`、`app_restart`、`app_rollback`、`app_delete`、
+   `app_request`、`app_build_status`、`app_reconcile`。
+
+2. **不许用两段名**。`app_list` / `app_save` 这种看起来合理，但和平台管理名撞形状，
+   平台分不清是谁的；必须是 `app_<应用>_<动作>` 三段。
+
+3. **只许小写字母、数字、下划线**。`app_Ledger_add` 会被上游规范化后可能与别的名字冲突。
+
+4. **一个应用的所有工具用同一个应用短名**，不要这个 `app_ledger_*`、那个 `app_account_*`。
+
+5. **工具描述里写清「返回什么」**，别只写「查询数据」——模型要靠描述判断该不该调。
+
+端点建议固定为 `/mcp`（HTTP），并把工具清单在应用首页里列出来，方便用户知道这个应用能做什么。
+
 ## 数据：服务端 SQLite，跟应用一起打进镜像
 
 **不要用 localStorage / sessionStorage 存业务数据。** 用户换个设备、清一次缓存就全没了，

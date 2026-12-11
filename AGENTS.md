@@ -366,6 +366,20 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   再回答。不要凭印象编数字，也不要说「我没有你的数据」就结束。拿不到时要说清原因
   （没部署/没运行/接口不返回/还没记过），应用很多时按名字挑最相关的，不要全量轮询。
 
+**工具命名空间（应用 MCP 不许和系统重名）**
+
+- 模型看到的工具来自四处：内置（`web_search` / `browser` / `render_ui` / `memo_save` /
+  `memo_search` / `schedule_task` / `user_store`）、deepapps 管理工具（`app_create` 等 14 个）、
+  外部 MCP（SSH）、用户自己的 MCP + 将来应用对外暴露的 MCP。
+- **应用对外暴露的 MCP 工具必须写成三段 `app_<应用>_<动作>`**（如 `app_ledger_add`），
+  且**永远不许占用系统名**：两段 `app_*` 是平台管理名，应用占用了等于抢平台能力。
+- 运行时在 `internal/chat/toolname.go`：`IsSystemToolName` / `ValidateAppToolName`；
+  `TestSystemToolNamesCoverBuiltins` 会在新增内置工具却忘了登记时失败。
+- 合并工具时撞名**保留系统工具并 `slog.Warn` 留痕**，不再静默丢弃——
+  静默丢弃的表现是「功能写了却调不到」，很难排查。
+- 规则同时写进内置技能 `skills/app-development.md`（有 `TestAppSkillNamespacesMCPTools` 守着），
+  否则模型设计应用 MCP 时不会知道。
+
 **前端入口（右侧应用面板）**
 
 - 组件 `components/business/AppPanel.vue` + 状态 `stores/appPanel.ts`，挂在 `ChatLayout` 里，**只在 `appPanel.open` 为真时渲染**（常驻会白占一栏宽度）。
@@ -542,6 +556,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 定时任务只在专用会话里跑，结果不回原对话 | 用户在原对话看不到执行痕迹，以为任务没生效 | 每轮结束 `DeliverResult` 往原会话追加一条带标识的助手消息 |
 | 套餐编码用 `oneof` 硬编码，与 `plans` 表漂移 | 「旗舰版」选不了；`team/unlimited` 能存进库但查不到，计费静默回退免费版 | 套餐以表为准，切套餐用 `PlanExists` 校验；`limit=0` 表示不限 |
 | 生成前失败（额度/模型/合规/附件）只 `return` 不推事件 | 前端收不到 `done`/`error`，显示「网络中断」并无限重连，用户永远等不到答案 | Stream 失败必须 `publish("error", …)` + `publish("done", {status:"error"})`，文案由 `chat.StreamErrorText` 收敛 |
+| 应用 MCP 工具与系统工具重名 | 应用的实现顶掉平台能力（如 `app_create`），或工具被静默忽略导致「功能写了调不到」 | 应用工具一律三段 `app_<应用>_<动作>`，`ValidateAppToolName` 校验，撞名留痕 |
 | 响应直接写 `gin.H` / 匿名 struct | 契约不可审查、无法生成文档，字段写错编译期发现不了 | 命名 struct 一个文件一个，复用 `responses.OKResponse` |
 | 响应里的 `time.Time` 零值 | 序列化成 `0001-01-01T00:00:00Z`，前端当真实时间显示 | 用 `*time.Time` + `omitempty`，零值不上报 |
 | 完成条件判定失败当成「已完成」 | 一次上游抖动就把任务永久终止 | 判定失败按未完成处理，下轮继续判 |

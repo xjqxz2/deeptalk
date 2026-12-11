@@ -105,3 +105,38 @@ func TestAppSkillBansExternalUI(t *testing.T) {
 		t.Error("缺少可直接复制的 CSS 模板")
 	}
 }
+
+// TestAppSkillNamespacesMCPTools 守住「应用 MCP 工具必须带 app_ 命名空间」这条硬要求。
+//
+// 模型看到的工具来自内置、deepapps、外部 MCP、用户 MCP 四个来源。
+// 应用如果占用 app_create / app_deploy 这类平台管理名，等于抢走建应用的能力，
+// 而平台侧只会静默忽略它——最后表现成「功能写了却调不到」。所以命名规则写死在技能里。
+func TestAppSkillNamespacesMCPTools(t *testing.T) {
+	var content string
+	for _, item := range Skills() {
+		if item.Slug == "app-development" {
+			content = item.Content
+			break
+		}
+	}
+	if content == "" {
+		t.Fatal("没有找到 app-development 技能")
+	}
+	// 必须给出三段式命名形状
+	for _, want := range []string{
+		"app_<应用短名>_<动作>",
+		"app_ledger_add",
+		"不许占用系统工具名",
+		"不许用两段名",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("技能里缺少 MCP 命名要求：%q", want)
+		}
+	}
+	// 必须点名那些不能占用的平台管理名
+	for _, reserved := range []string{"app_create", "app_deploy", "app_request", "web_search", "user_store"} {
+		if !strings.Contains(content, reserved) {
+			t.Errorf("技能里没有列出保留名：%q", reserved)
+		}
+	}
+}

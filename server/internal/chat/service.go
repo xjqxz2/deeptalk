@@ -1045,6 +1045,8 @@ func (s *Service) availableTools(ctx context.Context, userID uint) []provider.To
 	}
 	for _, item := range s.externalTools() {
 		if _, ok := known[item.Name]; ok {
+			// 静默丢弃会让「工具明明存在却调不到」，必须留痕
+			slog.Warn("tool name shadows a system tool, ignored", "name", item.Name, "source", "external-mcp")
 			continue
 		}
 		known[item.Name] = struct{}{}
@@ -1060,6 +1062,9 @@ func (s *Service) availableTools(ctx context.Context, userID uint) []provider.To
 	// 用户自己的 MCP 工具：只汇总本人启用中的服务器，名字冲突时保留内置工具
 	for _, item := range s.personalTools(ctx, userID) {
 		if _, ok := known[item.Name]; ok {
+			// 用户自建 MCP 与系统工具同名时不接管，但要告诉运维是谁撞了
+			slog.Warn("tool name shadows a system tool, ignored",
+				"name", item.Name, "source", "personal-mcp", "user_id", userID)
 			continue
 		}
 		known[item.Name] = struct{}{}
