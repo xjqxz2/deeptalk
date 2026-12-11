@@ -405,6 +405,16 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   必须用扩展名兜底（前后端各有一份，改动要同步）。
 - PDF 只抽**文本层**，扫描件（纯图片）抽不到内容，前端会显示「未能读取正文」；
   抽取失败**不阻断上传**，文件照样存下来，用户仍可自己粘贴内容。
+- **Office 支持 docx / xlsx / pptx**（`internal/attachment/office.go`）：这三种都是
+  **ZIP + XML**，用标准库 `archive/zip` + `encoding/xml` 直接抽，**不引 Office 解析库**
+  （许可证与体积都不划算，我们只要读文字）。各格式读法：
+  docx 读 `word/document.xml` 的 `<w:t>`，按 `<w:p>` 换行；
+  xlsx 读 `xl/sharedStrings.xml` 还原共享字符串 + `xl/worksheets/sheetN.xml` 保留行结构；
+  pptx 逐页读 `ppt/slides/slideN.xml`，**必须按数字排序**（字符串排序会得到 1、10、2）。
+- **老式 `.doc` / `.xls` / `.ppt` 不支持**：它们是 OLE2 复合文档，解析成本高。
+  前端明确提示「请另存为 .docx」，后端 `classify` 判为 `docUnsupported`——比读出乱码诚实。
+- **Office 解压必须防 zip bomb**：`maxZipEntries=2000`、`maxZipEntry=16MB`、`maxZipTotal=64MB`，
+  且读取时用 `io.LimitReader` 兜底（`UncompressedSize64` 只是声明值，可被伪造）。
 - 前端拖拽用 `composables/useFileDrop.ts`，**会话页与空态首页都要挂**（首页才是用户最常拖文件的地方，
   曾经只接了会话页，首页拖进去毫无反应）。
 - 前端拖拽挂在页面根节点：`dragenter/dragleave` 会因子元素进出反复触发，

@@ -26,12 +26,28 @@ import { useUserStore } from './user'
 const GROUP_ORDER = ['今天', '7 天内', '30 天内', '更早'] as const
 
 /** 文档扩展名：这些交给服务端抽正文。 */
+/**
+ * 允许作为「文档」上传的扩展名。
+ *
+ * 必须与后端 internal/attachment 的分类保持一致：
+ * 后端认不出来的类型会被当成未知文件，前端在这里拦掉可以少一次无用上传。
+ * Office 只收 OOXML（docx/xlsx/pptx）；老式二进制 doc/xls/ppt 后端读不了正文，
+ * 前端会用 LEGACY_OFFICE_EXTENSIONS 给出「请另存为 xxx」的提示。
+ */
 const DOC_EXTENSIONS = [
   '.md', '.markdown', '.txt', '.log', '.csv', '.tsv', '.json', '.yaml', '.yml',
   '.toml', '.ini', '.conf', '.xml', '.html', '.htm', '.css', '.js', '.ts',
   '.vue', '.py', '.go', '.rs', '.java', '.kt', '.c', '.h', '.cpp', '.sh',
   '.sql', '.svg', '.pdf',
+  '.docx', '.xlsx', '.pptx',
 ]
+
+/** 老式 Office 扩展名 → 建议另存为的新格式。后端不支持解析，提前说清楚，别让用户白等。 */
+const LEGACY_OFFICE_HINT: Record<string, string> = {
+  '.doc': '.docx',
+  '.xls': '.xlsx',
+  '.ppt': '.pptx',
+}
 
 /** 是不是图片。 */
 function isImageFile(file: File): boolean {
@@ -435,7 +451,18 @@ export const useChatStore = defineStore('chat', () => {
   async function uploadFiles(files: File[]): Promise<void> {
     const accepted = files.filter((file) => isSupportedFile(file))
     if (!accepted.length) {
-      throw new Error('不支持这种文件，可以拖图片、Markdown、文本或 PDF')
+      // 老式 Office（.doc/.xls/.ppt）单独提示：后端抽不出正文，
+      // 笼统说「不支持」用户不知道该换什么格式。
+      const legacy = files.find((file) => {
+        const name = file.name.toLowerCase()
+        return Object.keys(LEGACY_OFFICE_HINT).some((ext) => name.endsWith(ext))
+      })
+      if (legacy) {
+        const lower = legacy.name.toLowerCase()
+        const ext = Object.keys(LEGACY_OFFICE_HINT).find((item) => lower.endsWith(item)) ?? ''
+        throw new Error(`暂不支持 ${ext} 格式，请另存为 ${LEGACY_OFFICE_HINT[ext]} 再上传`)
+      }
+      throw new Error('不支持这种文件，可以拖图片、Markdown、文本、PDF 或 Word/Excel/PPT 文档')
     }
     const remaining = 4 - attachments.value.length
     if (remaining <= 0) {

@@ -32,6 +32,9 @@ const (
 	docUnsupported docKind = iota
 	docPlain               // 纯文本：直接按 UTF-8 读
 	docPDF                 // PDF：走文本层抽取
+	docDocx                // Word（OOXML）：解压读 word/document.xml
+	docXlsx                // Excel（OOXML）：读共享字符串 + 工作表
+	docPptx                // PowerPoint（OOXML）：逐页读 ppt/slides/slideN.xml
 )
 
 // 纯文本类的 MIME（DetectContentType 只认得出很少几种，其余按扩展名判断）。
@@ -68,7 +71,14 @@ func classify(mime, name string) docKind {
 	if plainMIME[lower] || strings.HasPrefix(lower, "text/") {
 		return docPlain
 	}
+	// Office 的 MIME 在各浏览器/系统上五花八门，扩展名更可靠，所以先查扩展名再查 MIME
 	ext := strings.ToLower(fileExt(name))
+	if kind, ok := officeExt[ext]; ok {
+		return kind
+	}
+	if kind, ok := officeMIME[strings.TrimSpace(strings.SplitN(lower, ";", 2)[0])]; ok {
+		return kind
+	}
 	if ext == ".pdf" {
 		return docPDF
 	}
@@ -95,6 +105,24 @@ func extractText(kind docKind, data []byte, name string) (string, error) {
 		return clipText(cleanText(decodeText(data))), nil
 	case docPDF:
 		text, err := pdfText(data)
+		if err != nil {
+			return "", err
+		}
+		return clipText(cleanText(text)), nil
+	case docDocx:
+		text, err := docxText(data)
+		if err != nil {
+			return "", err
+		}
+		return clipText(cleanText(text)), nil
+	case docXlsx:
+		text, err := xlsxText(data)
+		if err != nil {
+			return "", err
+		}
+		return clipText(cleanText(text)), nil
+	case docPptx:
+		text, err := pptxText(data)
 		if err != nil {
 			return "", err
 		}
