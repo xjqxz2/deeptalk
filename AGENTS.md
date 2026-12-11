@@ -461,6 +461,24 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 列表数据更新要用 `splice` 就地替换，**不要给 `run.messages` 赋新数组**（`messages.value` 持有原数组引用，赋值会让界面渲染旧数据）。
 - ant-design-vue 的 `Modal.confirm` 返回控制器**不是 Promise**，必须用 `onOk/onCancel` 包一层 Promise 再 `await`，否则确认框形同虚设（曾导致「点删除直接删库」）。
 
+### 8.1 请求 / 响应契约（硬性规则）
+
+- **响应必须是命名 struct，禁止 `gin.H` / `map[string]any` / 匿名 struct**。
+  每个响应一个文件：`apis/responses/<名词>_response.go`，结构体叫 `XxxResponse`，
+  映射函数 `NewXxxResponse` 同文件。通用形状复用 `responses.OKResponse`（`{"ok":true}`）。
+- **每个请求一个文件、自带 Bind**：`apis/requests/<动词>_<名词>_request.go`，
+  结构体 `XxxRequest` + `func (r *XxxRequest) Bind(c *gin.Context) error`。
+  禁止把多个请求塞进 `requests.go` 这类聚合文件。
+- **字段注释要写清含义、单位、取值范围**，导出标识符的注释以标识符名开头。
+- **业务层不接 HTTP Request**：控制器把 `XxxRequest` 转成 `internal/<模块>` 的
+  `XxxInput` / `XxxQuery` 再调 Service；Service 不 import `apis/*`。
+- **改结构体时 JSON 键名一律不许变**：前端按现有键名读取，改键等于改契约。
+  新增字段用 `omitempty`，删除字段必须同步前端。
+- **响应里不要塞零值陷阱**：时间用 `*time.Time` + `omitempty`，
+  否则 `time.Time` 零值会序列化成 `0001-01-01T00:00:00Z`，前端会当真实时间显示。
+- 错误映射放控制器：业务 `ErrXxx` 用 `errors.Is` 映射成对应 `CodeXxx` 与可读文案，
+  不要一律回「操作失败」。
+
 ---
 
 ## 9. 已知坑（都踩过，别再踩）
@@ -507,6 +525,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 定时任务只在专用会话里跑，结果不回原对话 | 用户在原对话看不到执行痕迹，以为任务没生效 | 每轮结束 `DeliverResult` 往原会话追加一条带标识的助手消息 |
 | 套餐编码用 `oneof` 硬编码，与 `plans` 表漂移 | 「旗舰版」选不了；`team/unlimited` 能存进库但查不到，计费静默回退免费版 | 套餐以表为准，切套餐用 `PlanExists` 校验；`limit=0` 表示不限 |
 | 生成前失败（额度/模型/合规/附件）只 `return` 不推事件 | 前端收不到 `done`/`error`，显示「网络中断」并无限重连，用户永远等不到答案 | Stream 失败必须 `publish("error", …)` + `publish("done", {status:"error"})`，文案由 `chat.StreamErrorText` 收敛 |
+| 响应直接写 `gin.H` / 匿名 struct | 契约不可审查、无法生成文档，字段写错编译期发现不了 | 命名 struct 一个文件一个，复用 `responses.OKResponse` |
+| 响应里的 `time.Time` 零值 | 序列化成 `0001-01-01T00:00:00Z`，前端当真实时间显示 | 用 `*time.Time` + `omitempty`，零值不上报 |
 | 完成条件判定失败当成「已完成」 | 一次上游抖动就把任务永久终止 | 判定失败按未完成处理，下轮继续判 |
 
 ---
