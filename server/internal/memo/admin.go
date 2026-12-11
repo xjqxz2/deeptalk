@@ -7,21 +7,21 @@ import (
 	"gorm.io/gorm"
 )
 
-// AdminItem 是后台列表里的一条灵感，附带记录人邮箱。
+// AdminItem 是后台列表里的一条记忆，附带记录人邮箱。
 type AdminItem struct {
 	Memo
 	UserEmail string `json:"user_email"`
 }
 
-// DailyCount 是某一天的灵感数量。
+// DailyCount 是某一天的记忆数量。
 type DailyCount struct {
 	Date  string `json:"date"`
 	Count int64  `json:"count"`
 }
 
-// Stats 是小橘灵感录的后台统计。
+// Stats 是小橘记忆的后台统计。
 type Stats struct {
-	Total   int64        `json:"total"`    // 全部灵感数
+	Total   int64        `json:"total"`    // 全部记忆数
 	Today   int64        `json:"today"`    // 今日新增
 	Last7   int64        `json:"last7"`    // 近 7 天新增
 	Users   int64        `json:"users"`    // 有记录的用户数
@@ -29,7 +29,7 @@ type Stats struct {
 	TopTags []DailyCount `json:"top_tags"` // 预留：热门标签
 }
 
-// AdminList 分页列出所有用户的灵感；query 非空时按标题/正文/邮箱检索。
+// AdminList 分页列出所有用户的记忆；query 非空时按标题/正文/邮箱检索。
 func (s *Service) AdminList(ctx context.Context, query string, page, size int) ([]AdminItem, int64, error) {
 	if page < 1 {
 		page = 1
@@ -40,7 +40,7 @@ func (s *Service) AdminList(ctx context.Context, query string, page, size int) (
 	return dalAdminListMemos(ctx, s.db, strings.TrimSpace(query), page, size)
 }
 
-// AdminDelete 按 ID 删除任意用户的灵感（后台操作）。
+// AdminDelete 按 ID 删除任意用户的记忆（后台操作）。
 func (s *Service) AdminDelete(ctx context.Context, id uint) error {
 	affected, err := dalDeleteMemoByID(ctx, s.db, id)
 	if err != nil {

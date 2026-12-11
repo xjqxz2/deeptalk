@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 小橘灵感录：后台查看灵感总量、增长趋势，并可删除任意一条。
+ * 小橘记忆：后台查看记忆总量、增长趋势，并可删除任意一条。
  * 数据来自 /b/memos/stats 与 /b/memos。
  */
 import { computed, onMounted, ref } from 'vue'
@@ -43,7 +43,7 @@ async function load(showError = true): Promise<void> {
     items.value = list.items
     total.value = list.total
   } catch (error) {
-    if (showError) message.error(error instanceof Error ? error.message : '灵感录加载失败')
+    if (showError) message.error(error instanceof Error ? error.message : '记忆加载失败')
     items.value = []
   } finally {
     loading.value = false
@@ -62,11 +62,11 @@ function onPage(next: number): void {
   void load()
 }
 
-/** 删除一条灵感：先确认，再真正删除。 */
+/** 删除一条记忆：先确认，再真正删除。 */
 async function onDelete(item: MemoItem): Promise<void> {
   const ok = await new Promise<boolean>((resolve) => {
     Modal.confirm({
-      title: '删除这条灵感？',
+      title: '删除这条记忆？',
       content: `「${item.title || '无标题'}」删除后无法恢复。`,
       okText: '删除',
       cancelText: '取消',
@@ -101,7 +101,7 @@ onMounted(() => void load())
 
 <template>
   <div class="memo-page">
-    <PageHeader title="小橘灵感录" description="用户在对话里记下的灵感，可查看总量、增长趋势，并清理不合适的内容。">
+    <PageHeader title="小橘记忆" description="用户在对话里随手记下的内容，可查看总量、增长趋势，并清理不合适的内容。">
       <template #actions>
         <a-button :loading="loading" @click="load()">
           <template #icon><ReloadOutlined /></template>
@@ -111,7 +111,7 @@ onMounted(() => void load())
     </PageHeader>
 
     <div class="stat-row">
-      <StatCard label="灵感总数" :value="formatNumber(stats.total)" sub="全部用户累计" />
+      <StatCard label="记忆总数" :value="formatNumber(stats.total)" sub="全部用户累计" />
       <StatCard
         label="今日新增"
         :value="formatNumber(stats.today)"
@@ -124,7 +124,7 @@ onMounted(() => void load())
     <section class="card trend-card">
       <header class="card-head">
         <h3>近 7 天趋势</h3>
-        <span class="muted">每天新增的灵感条数</span>
+        <span class="muted">每天新增的记忆条数</span>
       </header>
       <div class="trend">
         <div v-for="day in stats.daily" :key="day.date" class="trend-col">
@@ -133,12 +133,12 @@ onMounted(() => void load())
           <span class="trend-date">{{ day.date.slice(5) }}</span>
         </div>
       </div>
-      <p v-if="!stats.daily.length" class="empty-hint">还没有数据，等用户记下第一条灵感。</p>
+      <p v-if="!stats.daily.length" class="empty-hint">还没有数据，等用户记下第一条记忆。</p>
     </section>
 
     <section class="card list-card">
       <header class="card-head">
-        <h3>全部灵感</h3>
+        <h3>全部记忆</h3>
         <a-input-search
           v-model:value="keyword"
           placeholder="搜索标题、正文、标签或用户邮箱"
@@ -181,7 +181,7 @@ onMounted(() => void load())
 
       <div v-if="!loading && !items.length" class="table-empty">
         <span class="empty-icon"><BulbOutlined /></span>
-        <p>还没有灵感</p>
+        <p>还没有记忆</p>
         <small>用户在对话里说「记一下…」就会出现在这里。</small>
       </div>
 

@@ -4,7 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// MemoCreateRequest 是新建灵感录请求。
+// MemoCreateRequest 是新建记忆请求。
 type MemoCreateRequest struct {
 	Title          string   `json:"title" binding:"max=120"`           // 标题
 	Content        string   `json:"content" binding:"required"`        // 正文
@@ -17,7 +17,7 @@ func (r *MemoCreateRequest) Bind(c *gin.Context) error {
 	return c.ShouldBindJSON(r)
 }
 
-// MemoUpdateRequest 是修改灵感录请求。
+// MemoUpdateRequest 是修改记忆请求。
 type MemoUpdateRequest struct {
 	Title   string   `json:"title" binding:"max=120"`           // 标题
 	Content string   `json:"content" binding:"required"`        // 正文
@@ -29,9 +29,9 @@ func (r *MemoUpdateRequest) Bind(c *gin.Context) error {
 	return c.ShouldBindJSON(r)
 }
 
-// MemoIDRequest 是灵感录路径参数。
+// MemoIDRequest 是记忆路径参数。
 type MemoIDRequest struct {
-	ID uint `uri:"id" binding:"required,min=1"` // 灵感录 ID
+	ID uint `uri:"id" binding:"required,min=1"` // 记忆 ID
 }
 
 // Bind 绑定路径参数。
@@ -39,7 +39,7 @@ func (r *MemoIDRequest) Bind(c *gin.Context) error {
 	return c.ShouldBindUri(r)
 }
 
-// MemoListRequest 是 C 端灵感录列表查询。
+// MemoListRequest 是 C 端记忆列表查询。
 type MemoListRequest struct {
 	Query string `form:"q" binding:"max=120"` // 关键词
 	Limit int    `form:"limit" binding:"omitempty,min=1,max=100"`
@@ -56,7 +56,7 @@ func (r *MemoListRequest) Bind(c *gin.Context) error {
 	return nil
 }
 
-// AdminMemoListRequest 是后台灵感录分页查询。
+// AdminMemoListRequest 是后台记忆分页查询。
 type AdminMemoListRequest struct {
 	Query string `form:"q" binding:"max=120"`                    // 关键词
 	Page  int    `form:"page" binding:"omitempty,min=1"`         // 页码

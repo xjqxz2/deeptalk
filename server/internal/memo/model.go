@@ -1,4 +1,6 @@
-// Package memo 提供「小橘灵感录」：对话中随时记下灵感，需要时再取出来。
+// Package memo 提供「小橘记忆」：对话里随手记下一段内容，需要时再取出来。
+// 它和 internal/memory（自动提炼的长期记忆）是两件事：这里存的是完整段落，
+// 由用户或模型显式保存；那边是从对话里推断出来的单条事实，会自动注入提示词。
 package memo
 
 import (
@@ -8,7 +10,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Memo 是一条灵感录，按用户隔离。
+// Memo 是一条记忆，按用户隔离。
 type Memo struct {
 	ID             uint      `gorm:"primaryKey" json:"id"`                      // 主键
 	UserID         uint      `gorm:"index:idx_memo_user;not null" json:"-"`     // 归属用户，不外发
@@ -25,12 +27,12 @@ func Migrate(db *gorm.DB) error {
 	return db.AutoMigrate(&Memo{})
 }
 
-// dalCreateMemo 写入一条灵感录。
+// dalCreateMemo 写入一条记忆。
 func dalCreateMemo(ctx context.Context, db *gorm.DB, item *Memo) error {
 	return db.WithContext(ctx).Create(item).Error
 }
 
-// dalFindMemo 按 ID 与归属用户读取一条灵感录。
+// dalFindMemo 按 ID 与归属用户读取一条记忆。
 func dalFindMemo(ctx context.Context, db *gorm.DB, userID, id uint) (*Memo, error) {
 	var item Memo
 	if err := db.WithContext(ctx).Where("id = ? AND user_id = ?", id, userID).First(&item).Error; err != nil {
@@ -39,18 +41,18 @@ func dalFindMemo(ctx context.Context, db *gorm.DB, userID, id uint) (*Memo, erro
 	return &item, nil
 }
 
-// dalSaveMemo 保存灵感录的全部字段。
+// dalSaveMemo 保存记忆的全部字段。
 func dalSaveMemo(ctx context.Context, db *gorm.DB, item *Memo) error {
 	return db.WithContext(ctx).Save(item).Error
 }
 
-// dalDeleteMemo 按归属用户删除一条灵感录，返回受影响行数。
+// dalDeleteMemo 按归属用户删除一条记忆，返回受影响行数。
 func dalDeleteMemo(ctx context.Context, db *gorm.DB, userID, id uint) (int64, error) {
 	result := db.WithContext(ctx).Where("id = ? AND user_id = ?", id, userID).Delete(&Memo{})
 	return result.RowsAffected, result.Error
 }
 
-// dalSearchMemos 按关键词检索某个用户的灵感录；keyword 为空时按更新时间倒序。
+// dalSearchMemos 按关键词检索某个用户的记忆；keyword 为空时按更新时间倒序。
 func dalSearchMemos(ctx context.Context, db *gorm.DB, userID uint, keyword string, limit int) ([]Memo, error) {
 	query := db.WithContext(ctx).Where("user_id = ?", userID)
 	if keyword != "" {
@@ -64,7 +66,7 @@ func dalSearchMemos(ctx context.Context, db *gorm.DB, userID uint, keyword strin
 	return items, nil
 }
 
-// dalAdminListMemos 分页查询全部用户的灵感录，并返回总数。
+// dalAdminListMemos 分页查询全部用户的记忆，并返回总数。
 func dalAdminListMemos(ctx context.Context, db *gorm.DB, keyword string, page, size int) ([]AdminItem, int64, error) {
 	base := db.WithContext(ctx).Table("memos").
 		Joins("LEFT JOIN users ON users.id = memos.user_id")
@@ -88,13 +90,13 @@ func dalAdminListMemos(ctx context.Context, db *gorm.DB, keyword string, page, s
 	return items, total, nil
 }
 
-// dalDeleteMemoByID 按 ID 删除任意用户的灵感录（后台），返回受影响行数。
+// dalDeleteMemoByID 按 ID 删除任意用户的记忆（后台），返回受影响行数。
 func dalDeleteMemoByID(ctx context.Context, db *gorm.DB, id uint) (int64, error) {
 	result := db.WithContext(ctx).Delete(&Memo{}, id)
 	return result.RowsAffected, result.Error
 }
 
-// dalCountMemos 统计符合条件的灵感录数量。
+// dalCountMemos 统计符合条件的记忆数量。
 func dalCountMemos(ctx context.Context, db *gorm.DB, where string, args ...any) (int64, error) {
 	query := db.WithContext(ctx).Model(&Memo{})
 	if where != "" {
@@ -105,7 +107,7 @@ func dalCountMemos(ctx context.Context, db *gorm.DB, where string, args ...any) 
 	return total, err
 }
 
-// dalCountMemoUsers 统计有灵感录的用户数。
+// dalCountMemoUsers 统计有记忆的用户数。
 func dalCountMemoUsers(ctx context.Context, db *gorm.DB) (int64, error) {
 	var total int64
 	err := db.WithContext(ctx).Model(&Memo{}).Distinct("user_id").Count(&total).Error

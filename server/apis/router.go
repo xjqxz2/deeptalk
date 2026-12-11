@@ -52,7 +52,7 @@ type Deps struct {
 	Audits      *audit.Service      // 审计
 	WeChat      *wechat.Manager     // 小程序 access_token（未配置时为 nil）
 	Billing     *billing.Service    // 套餐限额与计费
-	Memos       *memo.Service       // 小橘灵感录
+	Memos       *memo.Service       // 小橘记忆
 	Personal    *personal.Service   // 个人 MCP 与 Skill
 	Schedules   *schedule.Service   // 定时任务
 	Store       *store.Service      // 用户私有存储
@@ -180,7 +180,7 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 		cGroup.POST("/memos", memoController.Create)
 		cGroup.PATCH("/memos/:id", memoController.Update)
 		cGroup.DELETE("/memos/:id", memoController.Delete)
-		// MCP 端点：外部 Agent 通过 Streamable HTTP 直接读写灵感录。
+		// MCP 端点：外部 Agent 通过 Streamable HTTP 直接读写记忆。
 		// handler 必须复用同一实例，否则每次请求都会新建会话表，Mcp-Session-Id 失效。
 		cGroup.Any("/memo/mcp", func(c *gin.Context) {
 			ctx := memo.WithUser(c.Request.Context(), middleware.CurrentUser(c).ID)

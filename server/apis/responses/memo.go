@@ -7,7 +7,7 @@ import (
 	"deeptalk/internal/memo"
 )
 
-// MemoResponse 是灵感录的外发结构；tags 保持逗号分隔字符串，与前端契约一致。
+// MemoResponse 是记忆的外发结构；tags 保持逗号分隔字符串，与前端契约一致。
 type MemoResponse struct {
 	ID             uint      `json:"id"`              // 主键
 	Title          string    `json:"title"`           // 标题
@@ -40,12 +40,12 @@ func NewMemos(items []memo.Memo) []MemoResponse {
 	return out
 }
 
-// MemoListResponse 是灵感录列表响应。
+// MemoListResponse 是记忆列表响应。
 type MemoListResponse struct {
 	Items []MemoResponse `json:"items"` // 列表
 }
 
-// AdminMemoResponse 是后台灵感录条目，额外带作者邮箱。
+// AdminMemoResponse 是后台记忆条目，额外带作者邮箱。
 type AdminMemoResponse struct {
 	MemoResponse
 	UserEmail string `json:"user_email"` // 作者邮箱

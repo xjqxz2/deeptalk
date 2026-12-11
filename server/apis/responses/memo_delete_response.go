@@ -1,6 +1,6 @@
 package responses
 
-// MemoDeleteResponse 是删除灵感录的响应。
+// MemoDeleteResponse 是删除记忆的响应。
 //
 // 删除没有业务数据可回，旧实现回的是 gin.H{"deleted": true}：
 // 前端只关心「是否删掉了」，所以这里固定 deleted=true（失败会走统一错误信封）。
@@ -10,7 +10,7 @@ package responses
 //
 // JSON 键名 deleted 与历史契约一致。
 type MemoDeleteResponse struct {
-	// Deleted 恒为 true，表示这条灵感录已被删除。
+	// Deleted 恒为 true，表示这条记忆已被删除。
 	Deleted bool `json:"deleted"`
 }
 

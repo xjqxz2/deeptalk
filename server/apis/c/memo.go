@@ -11,17 +11,17 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// MemoController 提供 C 端小橘灵感录接口。
+// MemoController 提供 C 端小橘记忆接口。
 type MemoController struct {
 	memos *memo.Service
 }
 
-// NewMemoController 创建灵感录控制器。
+// NewMemoController 创建记忆控制器。
 func NewMemoController(memos *memo.Service) *MemoController {
 	return &MemoController{memos: memos}
 }
 
-// List 返回当前用户的灵感录；带 q 时按关键词检索。
+// List 返回当前用户的记忆；带 q 时按关键词检索。
 func (h *MemoController) List(c *gin.Context) {
 	var req requests.MemoListRequest
 	if err := req.Bind(c); err != nil {
@@ -36,7 +36,7 @@ func (h *MemoController) List(c *gin.Context) {
 	responses.OK(c, responses.MemoListResponse{Items: responses.NewMemos(items)})
 }
 
-// Create 新建一条灵感录。
+// Create 新建一条记忆。
 func (h *MemoController) Create(c *gin.Context) {
 	var req requests.MemoCreateRequest
 	if err := req.Bind(c); err != nil {
@@ -56,11 +56,11 @@ func (h *MemoController) Create(c *gin.Context) {
 	responses.OK(c, responses.NewMemoDetailResponse(item))
 }
 
-// Update 修改一条灵感录。
+// Update 修改一条记忆。
 func (h *MemoController) Update(c *gin.Context) {
 	var idReq requests.MemoIDRequest
 	if err := idReq.Bind(c); err != nil {
-		responses.Fail(c, responses.CodeInvalidArgument, "灵感录 ID 不合法")
+		responses.Fail(c, responses.CodeInvalidArgument, "记忆 ID 不合法")
 		return
 	}
 	var req requests.MemoUpdateRequest
@@ -80,11 +80,11 @@ func (h *MemoController) Update(c *gin.Context) {
 	responses.OK(c, responses.NewMemoDetailResponse(item))
 }
 
-// Delete 删除一条灵感录。
+// Delete 删除一条记忆。
 func (h *MemoController) Delete(c *gin.Context) {
 	var req requests.MemoIDRequest
 	if err := req.Bind(c); err != nil {
-		responses.Fail(c, responses.CodeInvalidArgument, "灵感录 ID 不合法")
+		responses.Fail(c, responses.CodeInvalidArgument, "记忆 ID 不合法")
 		return
 	}
 	if err := h.memos.Delete(c.Request.Context(), middleware.CurrentUser(c).ID, req.ID); err != nil {
@@ -94,10 +94,10 @@ func (h *MemoController) Delete(c *gin.Context) {
 	responses.OK(c, responses.NewMemoDeleteResponse())
 }
 
-// writeMemoError 把灵感录领域错误翻译成响应码。
+// writeMemoError 把记忆领域错误翻译成响应码。
 func writeMemoError(c *gin.Context, err error) {
 	if errors.Is(err, memo.ErrNotFound) {
-		responses.Fail(c, responses.CodeNotFound, "灵感录不存在")
+		responses.Fail(c, responses.CodeNotFound, "记忆不存在")
 		return
 	}
 	responses.FromError(c, err)

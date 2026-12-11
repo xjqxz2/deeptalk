@@ -61,7 +61,7 @@ export const appRoutes: RouteRecordRaw[] = [
         path: 'memos',
         name: 'memos',
         component: () => import('@/pages/memos/MemosPage.vue'),
-        meta: { title: '小橘灵感录', menu: true, icon: BulbOutlined },
+        meta: { title: '小橘记忆', menu: true, icon: BulbOutlined },
       },
       {
         path: 'usage',

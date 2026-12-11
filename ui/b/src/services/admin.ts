@@ -225,12 +225,12 @@ export function fetchUsageTimeline(days: number): Promise<UsageTimeline> {
   return get<UsageTimeline>('/b/usage', { days })
 }
 
-/** 小橘灵感录：统计卡数据。 */
+/** 小橘记忆：统计卡数据。 */
 export function fetchMemoStats(): Promise<MemoStats> {
   return get<MemoStats>('/b/memos/stats')
 }
 
-/** 小橘灵感录：分页列表。 */
+/** 小橘记忆：分页列表。 */
 export function fetchMemos(params: {
   q?: string
   page?: number
@@ -239,7 +239,7 @@ export function fetchMemos(params: {
   return get('/b/memos', params)
 }
 
-/** 删除一条灵感。 */
+/** 删除一条记忆。 */
 export function deleteMemo(id: number): Promise<{ deleted: boolean }> {
   return del(`/b/memos/${id}`)
 }

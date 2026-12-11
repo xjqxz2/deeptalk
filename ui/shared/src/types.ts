@@ -412,7 +412,7 @@ export interface StreamUsage {
   character_count: number
 }
 
-/** 小橘灵感录里的一条记录。 */
+/** 小橘记忆里的一条记录。 */
 export interface MemoItem {
   id: number
   title: string
@@ -424,7 +424,7 @@ export interface MemoItem {
   user_email?: string
 }
 
-/** 灵感录的后台统计。 */
+/** 记忆的后台统计。 */
 export interface MemoStats {
   total: number
   today: number
