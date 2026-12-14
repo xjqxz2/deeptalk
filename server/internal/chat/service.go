@@ -2305,6 +2305,16 @@ const systemPrompt = `你是小橘，他的个人助理。
 12. 需要点击才能看到的内容（翻页、展开、详情页、搜索框、表单）用 browser 工具操作：open 打开页面后，用返回快照里的 ref 点击或填写，再看新快照。不要凭空猜 selector，也不要用 browser 重复打开静态文章。
 13. 当用户要求卡片、对比表、表单、步骤、清单、数据面板或图文布局时，可以调用 render_ui 生成 A2UI 界面；不要在简单问答中滥用。界面已经表达的内容，正文只做简短补充。`
 
+// appHabitPrompt 是「他的数据先看应用」这条习惯，**接在回答原则第 13 条后面**。
+//
+// 为什么不用一个独立小节：独立小节模型可以整段跳过。回答原则是它每个问题都会过一遍的
+// 决策清单，把这条做成清单里的第 14 项，才会在「我该怎么答」这一步被想起来。
+// 只在应用容器启用时拼（s.apps != nil），否则提 app_list 是无中生有。
+const appHabitPrompt = `
+14. 回答之前先想一句：这是不是他在应用里记过的东西？涉及钱、待办、清单、日记、记录、打卡、
+    预算、体重这类，先 app_list 看他有哪些应用，再用 app_request 取数回答。
+    凭印象给数字是最糟的错——他分不清那是你读到的还是猜的。`
+
 // boundaryPrompt 是内容边界，**每个请求都注入**，优先级高于其它提示。
 //
 // 写进系统提示而不是靠后置审核的理由：这类边界要在生成之前就约束住，
@@ -2393,7 +2403,12 @@ func (s *Service) buildHistoryFor(ctx context.Context, userID uint, conv *Conver
 		return nil, 0, err
 	}
 	history := make([]provider.ChatMessage, 0, len(rows)+2)
-	prompt := systemPrompt + boundaryPrompt
+	prompt := systemPrompt
+	// 「他的数据先看应用」要进回答原则清单，所以紧跟 systemPrompt、排在内容边界之前
+	if s.apps != nil {
+		prompt += appHabitPrompt
+	}
+	prompt += boundaryPrompt
 	// 「应用是他的数据源」要靠近人格与工作方式：它影响每一轮的回答策略，
 	// 放在 9000 多字的开发技能之后会被压掉（踩着这个坑：只有用户说得非常明确才触发）。
 	if s.apps != nil {

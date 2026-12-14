@@ -371,6 +371,11 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   标题还叫「应用开发」，又压在 9000 多字的开发技能之后 —— 模型把整块理解成「用户要我做东西时怎么建」，
   只有把话说得非常明确（「去我的日记本里查」）才会触发。有
   `TestAppDataPromptPlacedBeforeSkills` 守着顺序。
+- **「先看他应用里记过没有」要写进回答原则清单（第 14 条），不能只做独立小节**：
+  独立小节模型可以整段跳过；回答原则是它每个问题都会过一遍的决策清单，
+  写进去才会在「我该怎么答」这一步被想起来。它紧跟 `systemPrompt`、排在内容边界之前，
+  且只在 `s.apps != nil` 时拼接（否则提 `app_list` 是无中生有）。
+  有 `TestAppHabitInsideAnswerChecklist` 与 `TestAppHabitAbsentWithoutApps` 守着。
 - **应用清单一律当场 `app_list` 查，不要缓存、不要注入到上下文**：应用会随时新增，
   缓存下来的清单一旦过期，模型会以为「他只有这几个应用」而不去查新的，比不注入更糟。
   代价是多一轮工具调用，这个代价接受。同理不要为了省这一轮往 `runtimeContext` 里塞应用名。
@@ -579,6 +584,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 定时任务只在专用会话里跑，结果不回原对话 | 用户在原对话看不到执行痕迹，以为任务没生效 | 每轮结束 `DeliverResult` 往原会话追加一条带标识的助手消息 |
 | 套餐编码用 `oneof` 硬编码，与 `plans` 表漂移 | 「旗舰版」选不了；`team/unlimited` 能存进库但查不到，计费静默回退免费版 | 套餐以表为准，切套餐用 `PlanExists` 校验；`limit=0` 表示不限 |
 | 生成前失败（额度/模型/合规/附件）只 `return` 不推事件 | 前端收不到 `done`/`error`，显示「网络中断」并无限重连，用户永远等不到答案 | Stream 失败必须 `publish("error", …)` + `publish("done", {status:"error"})`，文案由 `chat.StreamErrorText` 收敛 |
+| 「先看应用」只写成独立小节 | 模型可以整段跳过，问「花了多少」照样凭印象编 | 做成回答原则清单的第 14 条，紧跟 systemPrompt |
 | 「应用是数据源」写在「应用开发」块里、还排在开发技能之后 | 模型理解成「用户要我做东西时怎么建」，只有把话说得很明白才去查应用 | 拆成 `appDataPrompt` 放在技能之前，开发说明 `appPrompt` 留在最后 |
 | 技能里写「查询结果 → 直接回答，别建应用」 | 模型把「查自己的数据」当成「直接回答」，凭印象编数字 | 明确区分「别为查一次新建」与「查已有应用要先 app_list」 |
 | 应用 MCP 工具与系统工具重名 | 应用的实现顶掉平台能力（如 `app_create`），或工具被静默忽略导致「功能写了调不到」 | 应用工具一律三段 `app_<应用>_<动作>`，`ValidateAppToolName` 校验，撞名留痕 |

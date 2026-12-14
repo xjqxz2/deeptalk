@@ -83,3 +83,66 @@ func TestAppPromptHasNoDuplicatedDataSource(t *testing.T) {
 		t.Error("appDataPrompt 缺少「先查再答」的核心口径")
 	}
 }
+
+// TestAppHabitInsideAnswerChecklist 守住「他的数据先看应用」这条习惯的位置。
+//
+// 踩过的坑：这条规则曾经只是一个独立小节，模型可以整段跳过，于是问「我这个月花了多少」
+// 直接凭印象编数字。把它做成「回答原则」的第 14 条——模型每个问题都会过一遍的决策清单——
+// 才会在「我该怎么答」这一步被想起来。
+func TestAppHabitInsideAnswerChecklist(t *testing.T) {
+	svc, db := newShareTestService(t)
+	svc.apps = stubAppClient{}
+	conv := &Conversation{UserID: 1, Title: "习惯位置"}
+	if err := db.Create(conv).Error; err != nil {
+		t.Fatalf("创建会话失败: %v", err)
+	}
+	history, _, err := svc.buildHistoryFor(context.Background(), 1, conv, 0, "")
+	if err != nil {
+		t.Fatalf("拼装历史失败: %v", err)
+	}
+	system := history[0].Content
+
+	habitAt := strings.Index(system, "这是不是他在应用里记过的东西")
+	if habitAt < 0 {
+		t.Fatal("提示词里没有「先看他应用里记过没有」这条习惯")
+	}
+	// 必须紧接在回答原则第 13 条之后、内容边界之前
+	item13At := strings.Index(system, "13. 当用户要求卡片")
+	boundaryAt := strings.Index(system, "内容边界")
+	if item13At < 0 || boundaryAt < 0 {
+		t.Fatal("找不到回答原则第 13 条或内容边界")
+	}
+	if habitAt < item13At {
+		t.Error("这条习惯应当排在回答原则第 13 条之后")
+	}
+	if habitAt > boundaryAt {
+		t.Error("这条习惯必须排在内容边界之前，否则会被边界提示压到后面")
+	}
+	if !strings.Contains(system, "14. 回答之前先想一句") {
+		t.Error("应当作为回答原则的第 14 条出现（编号本身就是清单的一部分）")
+	}
+}
+
+// TestAppHabitAbsentWithoutApps 没有启用应用容器时，不能提 app_list。
+func TestAppHabitAbsentWithoutApps(t *testing.T) {
+	svc, db := newShareTestService(t)
+	svc.apps = nil
+	conv := &Conversation{UserID: 1, Title: "无应用"}
+	if err := db.Create(conv).Error; err != nil {
+		t.Fatalf("创建会话失败: %v", err)
+	}
+	history, _, err := svc.buildHistoryFor(context.Background(), 1, conv, 0, "")
+	if err != nil {
+		t.Fatalf("拼装历史失败: %v", err)
+	}
+	system := history[0].Content
+	if strings.Contains(system, "这是不是他在应用里记过的东西") {
+		t.Error("没有启用应用容器时不应出现「先看应用」这条习惯")
+	}
+	// 注意：内置技能 app-development 对所有用户生效，里面提到 app_list / app_create 是既有设计
+	// （deepapps 关闭时这些工具确实不存在，但技能本身不按开关裁剪）。这里只断言本包新增的
+	// 习惯条目不能出现——那是按 s.apps != nil 条件拼接的。
+	if strings.Contains(system, "14. 回答之前先想一句") {
+		t.Error("没有启用应用容器时不应出现第 14 条习惯")
+	}
+}
