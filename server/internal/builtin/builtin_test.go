@@ -140,3 +140,34 @@ func TestAppSkillNamespacesMCPTools(t *testing.T) {
 		}
 	}
 }
+
+// TestAppSkillDistinguishesQueryFromBuild 守住「查询已有应用」和「新建应用」的区分。
+//
+// 踩过的坑：技能里原本写的是「一次性计算、纯文案、查询结果 → 直接回答，别建应用」。
+// 本意是「别为了查一次就新做一个」，但模型读成「查询类请求直接答、别碰应用」，
+// 于是问「我这个月花了多少」时它凭印象编数字，不去查用户早就建好的账本。
+func TestAppSkillDistinguishesQueryFromBuild(t *testing.T) {
+	var content string
+	for _, item := range Skills() {
+		if item.Slug == "app-development" {
+			content = item.Content
+			break
+		}
+	}
+	if content == "" {
+		t.Fatal("没有找到 app-development 技能")
+	}
+	if strings.Contains(content, "查询结果 → 直接回答") {
+		t.Error("旧的冲突规则还在：它会让模型把「查自己的数据」当成「直接回答」")
+	}
+	for _, want := range []string{
+		"问的是他自己已有的数据",
+		"不是直接回答，也不是新建应用",
+		"app_request",
+		"不要碰应用",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("技能里缺少区分说明：%q", want)
+		}
+	}
+}

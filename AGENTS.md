@@ -365,6 +365,16 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   关于自己数据的问题时，先 `app_list` 看他有哪些应用，挑对的那个用 **`app_request`** 调它自己的接口取数，
   再回答。不要凭印象编数字，也不要说「我没有你的数据」就结束。拿不到时要说清原因
   （没部署/没运行/接口不返回/还没记过），应用很多时按名字挑最相关的，不要全量轮询。
+- **这两件事在提示词里必须分开、而且顺序有讲究**：
+  `appDataPrompt`（应用是他的数据源）拼在 **boundary 之后、技能之前**；
+  `appPrompt`（怎么建/改/排障应用）留在**最后**。历史 bug：数据源那段只是 appPrompt 的第 8、9 条，
+  标题还叫「应用开发」，又压在 9000 多字的开发技能之后 —— 模型把整块理解成「用户要我做东西时怎么建」，
+  只有把话说得非常明确（「去我的日记本里查」）才会触发。有
+  `TestAppDataPromptPlacedBeforeSkills` 守着顺序。
+- **技能里不能写「查询结果 → 直接回答，别建应用」**：本意是「别为了查一次就新做一个」，
+  但模型会读成「查询类请求直接答、别碰应用」，于是凭印象编数字。正确口径是
+  「一次性计算/纯文案 → 直接答；**是他自己已有的数据 → 先 `app_list` 再 `app_request`**」，
+  有 `TestAppSkillDistinguishesQueryFromBuild` 守着。
 
 **工具命名空间（应用 MCP 不许和系统重名）**
 
@@ -566,6 +576,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 定时任务只在专用会话里跑，结果不回原对话 | 用户在原对话看不到执行痕迹，以为任务没生效 | 每轮结束 `DeliverResult` 往原会话追加一条带标识的助手消息 |
 | 套餐编码用 `oneof` 硬编码，与 `plans` 表漂移 | 「旗舰版」选不了；`team/unlimited` 能存进库但查不到，计费静默回退免费版 | 套餐以表为准，切套餐用 `PlanExists` 校验；`limit=0` 表示不限 |
 | 生成前失败（额度/模型/合规/附件）只 `return` 不推事件 | 前端收不到 `done`/`error`，显示「网络中断」并无限重连，用户永远等不到答案 | Stream 失败必须 `publish("error", …)` + `publish("done", {status:"error"})`，文案由 `chat.StreamErrorText` 收敛 |
+| 「应用是数据源」写在「应用开发」块里、还排在开发技能之后 | 模型理解成「用户要我做东西时怎么建」，只有把话说得很明白才去查应用 | 拆成 `appDataPrompt` 放在技能之前，开发说明 `appPrompt` 留在最后 |
+| 技能里写「查询结果 → 直接回答，别建应用」 | 模型把「查自己的数据」当成「直接回答」，凭印象编数字 | 明确区分「别为查一次新建」与「查已有应用要先 app_list」 |
 | 应用 MCP 工具与系统工具重名 | 应用的实现顶掉平台能力（如 `app_create`），或工具被静默忽略导致「功能写了调不到」 | 应用工具一律三段 `app_<应用>_<动作>`，`ValidateAppToolName` 校验，撞名留痕 |
 | 响应直接写 `gin.H` / 匿名 struct | 契约不可审查、无法生成文档，字段写错编译期发现不了 | 命名 struct 一个文件一个，复用 `responses.OKResponse` |
 | 响应里的 `time.Time` 零值 | 序列化成 `0001-01-01T00:00:00Z`，前端当真实时间显示 | 用 `*time.Time` + `omitempty`，零值不上报 |
