@@ -458,11 +458,23 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 
 后台「联网检索来源」三选一（`setting.search_provider`）：
 
-- `self`：自建引擎（Bing/Sogou/Baidu…），取页顺序 **Obscura CLI → 普通 HTTP → MCP 浏览器**；MCP 很慢（导航要等 5s），连续失败 3 次熔断 10 分钟。
+- `self`：自建引擎，当前只启用 **bing（主）+ 360（次）** 两个，配置在 `configs/app.yaml` 的 `web_search.engines`。
+  **搜索引擎结果页先走普通 HTTP，拿不到可解析结果才回退浏览器**（Obscura CLI → MCP 浏览器）；
+  文章正文（`urls` 抓取）仍走 **Obscura CLI → 普通 HTTP → MCP 浏览器**，MCP 很慢（导航要等 5s），连续失败 3 次熔断 10 分钟。
+- 为什么结果页 HTTP 优先：实测 Bing 结果页用普通 HTTP **0.34s** 拿到、9–20 条 `li.b_algo` 可直接解析；
+  而 Obscura 每次抓取都要起一个浏览器内核，bing 3.1s / sogou 4.1s / baidu 10.7s，4 条 query × 4 引擎
+  并发时 16 个内核抢 2 核，单进程拖到 6–8s，整轮 `web_search` 中位数 **4.7s**。HTTP 优先后单次约 0.4–0.8s。
+- 已从引擎表移除（实测都不适合本机）：`zhihu`（HTTP 0B / obscura 只回 678B 反爬页）、
+  `baidu`（obscura 10.7s 必超引擎预算，HTTP 被拦）、`sogou`（HTTP 是 4.8KB 验证页，只能 obscura 4.1s）。
+  国内不可达的 DuckDuckGo / Brave / Startpage / Yandex 等不要加回来。
+- **360 有反爬限流**：连续请求几次后返回「访问异常页面」（2.7KB，无 `li.res-list`），解析为空就放弃、
+  由 bing 兜底；**不要重试**，越重试被限越久。`parse360` 取 `h3.res-title a` 的 `data-mdurl` 当真实地址
+  （`href` 是 so.com 跳转链），没有时退回 `href`。
 - `deepseek`：官方 `/v1/tools/search` 与 `/v1/tools/fetch`，按次计费。
 - `builtin`：模型内置 `deepseek_web_search`（按 token 计费），此时不注册本地 `web_search` 工具，二者不能混用。
 
-预算：引擎单次 6s、文章页 15s（上限 30s）、拿到结果后最多再等 1.5s、单次抓页 8s、每轮最多 4 次 `web_search`。
+预算：引擎单次 6s（`EngineBudget`）、文章页 15s（上限 30s）、**拿到第一个成功结果后最多再等 0.8s**
+（`EarlyReturnAfter`，从第一个成功结果起算，慢引擎不再拖住整轮）、单次抓页 8s、每轮最多 4 次 `web_search`。
 抓页失败**不提示用户**，直接用已收集的标题/摘要作答。
 
 ### 7.6 超时语义
@@ -551,6 +563,9 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | `.nvue` 用 `open-type="chooseAvatar"` / `type="nickname"` / `@click.stop` / `env()` | 整页白屏，无报错 | 用 `uni.chooseImage`、普通 input、固定 padding |
 | 深色下写死浅色背景 | 白底白字（表头、行内代码） | 深色覆盖放样式表**末尾**并用令牌；`code:not(.hljs)` 保持 specificity |
 | 首字节超时 | 慢模型边想边搜被误杀 | 用空闲超时 |
+| 搜索引擎结果页也走 Obscura（4 引擎全开） | 每条 query 起 4 个浏览器内核，4 条 query 16 个抢 2 核，单次搜索 4.7s | 结果页优先普通 HTTP（Bing 0.35s 可解析），拿不到再回退浏览器；只留 HTTP 可解析的引擎 |
+| 保留 zhihu / baidu / sogou 当引擎 | zhihu 只回 678B 反爬页、baidu 单次 10.7s 必超预算、sogou HTTP 被验证页拦 | 实测后删除，只留 bing + 360 |
+| 给 360 反爬页重试 | 越重试「访问异常页面」限得越久 | 解析为空直接放弃，由其它引擎兜底；`parse360` 用 `data-mdurl` 取真实地址 |
 | MCP 浏览器优先 | 每次检索白等 5s | CLI → HTTP → MCP |
 | 抓页失败弹提示 | 噪音，且当时已有可用结果 | 只写日志，用摘要作答 |
 | 模型被删后压缩上下文 | `model not found`，压缩长期失败 | 回退默认模型 |

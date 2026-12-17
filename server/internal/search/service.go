@@ -56,7 +56,7 @@ type ToolCaller interface {
 
 // Engine 是一路搜索来源。
 type Engine struct {
-	Name   string  // bing / zhihu / sogou / baidu
+	Name   string  // bing / 360（360 搜索）
 	URL    string  // 搜索页模板，支持 {query}
 	Weight float64 // RRF 融合权重
 }
@@ -76,11 +76,11 @@ type Config struct {
 	Concurrency int           // 多引擎并发数
 	Timeout     time.Duration // 单次检索超时（整批）
 	PageTimeout time.Duration // 单个网页抓取超时（超时按「查询超时」跳过该页）
-	// EarlyReturnAfter 是「拿到结果后最多再等多久」；慢引擎不再拖住整轮检索
+	// EarlyReturnAfter 是「拿到第一个成功结果后最多再等多久」；慢引擎不再拖住整轮检索
 	EarlyReturnAfter time.Duration
 	// EngineBudget 是单个搜索引擎结果页的抓取预算（默认 6 秒）
 	EngineBudget time.Duration
-	HTTPFallback bool       // Obscura 失败时是否允许普通 HTTP 抓取
+	HTTPFallback bool       // 是否启用普通 HTTP 抓取：开启时引擎结果页优先 HTTP，失败再回退浏览器
 	Stealth      bool       // 是否启用 Obscura 反检测模式
 	UserAgent    string     // HTTP 回退时使用的浏览器 UA
 	MCP          ToolCaller // Obscura MCP client；为 nil 时走本地检索链路
@@ -152,7 +152,7 @@ func New(cfg Config) *Service {
 		cfg.PageTimeout = 30 * time.Second
 	}
 	if cfg.EarlyReturnAfter <= 0 {
-		cfg.EarlyReturnAfter = 1500 * time.Millisecond
+		cfg.EarlyReturnAfter = 800 * time.Millisecond
 	}
 	if cfg.EngineBudget <= 0 {
 		cfg.EngineBudget = 6 * time.Second
@@ -424,9 +424,9 @@ func (s *Service) runEngines(ctx context.Context, query string, engines []Engine
 	merged := make(map[string]*candidate)
 	var firstErr error
 	engineCount := 0
-	// 慢引擎不该拖住整轮检索：拿到足够结果就在 8 秒后收手，
-	// 剩下的引擎结果不再等待（它们仍在后台结束，不影响本次回答）。
-	deadline := time.Now().Add(s.cfg.EarlyReturnAfter)
+	// 慢引擎不该拖住整轮检索：拿到第一个成功结果后最多再等 EarlyReturnAfter，
+	// 到点仍没回来的引擎不再等待（剩余 goroutine 随 ctx 取消退出，不影响本次回答）。
+	earlyDeadline := time.Time{}
 	collecting := true
 	for collecting {
 		var item engineResult
@@ -437,9 +437,13 @@ func (s *Service) runEngines(ctx context.Context, query string, engines []Engine
 				continue
 			}
 			item = got
+			// 以「第一个成功结果」为起点算宽限期，避免被慢引擎拖到引擎预算。
+			if item.err == nil && earlyDeadline.IsZero() {
+				earlyDeadline = time.Now().Add(s.cfg.EarlyReturnAfter)
+			}
 		case <-time.After(200 * time.Millisecond):
-			// 到点且已经有结果：不再等剩下的慢引擎
-			if time.Now().After(deadline) && (len(merged) > 0 || engineCount > 0) {
+			// 已拿到结果且超过宽限期：不再等剩下的慢引擎
+			if !earlyDeadline.IsZero() && time.Now().After(earlyDeadline) {
 				collecting = false
 			}
 			continue
@@ -525,38 +529,43 @@ func (s *Service) runEngines(ctx context.Context, query string, engines []Engine
 	return out, nil
 }
 
-// searchEngine 优先用 Obscura MCP 浏览器打开搜索页，再复用现有解析与排序；
-// MCP 无法启动时退回 Obscura CLI，最后才走普通 HTTP。
+// searchEngine 抓取单个搜索引擎的结果页并解析成条目。
+//
+// 顺序是「普通 HTTP → 浏览器渲染（Obscura CLI / MCP）」：搜索结果页是服务端渲染的
+// 静态 HTML，实测 Bing 用 HTTP 0.3–0.5s 就能拿到并解析，而 Obscura 每次抓取都要起
+// 一个浏览器内核、单页 3–10s；4 条 query × 4 个引擎并发时 16 个内核抢 2 核，整轮
+// 检索会被拖到 4–5s。只有 HTTP 拿不到可解析结果（反爬验证页、空响应、解析为空）时
+// 才回退浏览器渲染，把「需要浏览器」的代价只付给真正需要的引擎。
 func (s *Service) searchEngine(ctx context.Context, engine Engine, target string) ([]Result, error) {
 	// 搜索引擎结果页通常很小：给它更短的预算（引擎预算），
 	// 避免一个被墙/超时的引擎把整批检索拖到 15 秒。
 	engineCtx, cancelEngine := context.WithTimeout(ctx, s.cfg.EngineBudget)
-	raw, err := s.fetchPage(engineCtx, target)
-	cancelEngine()
-	if err == nil && len(raw) > 0 {
-		if items := parseEngine(engine.Name, raw, s.cfg.MaxResults, engine.URL); len(items) > 0 {
-			return items, nil
-		}
-		err = ErrNoResult
-	}
-	if !s.cfg.HTTPFallback {
-		if err == nil {
-			err = ErrNoResult
-		}
-		return nil, err
-	}
-	raw, httpErr := s.fetchHTTP(ctx, target)
-	if httpErr != nil {
+	defer cancelEngine()
+
+	var errs []string
+	if s.cfg.HTTPFallback {
+		raw, err := s.fetchHTTP(engineCtx, target)
 		if err != nil {
-			return nil, fmt.Errorf("mcp/obscura: %v; http: %w", err, httpErr)
+			errs = append(errs, "http: "+err.Error())
+		} else if items := parseEngine(engine.Name, raw, s.cfg.MaxResults, engine.URL); len(items) > 0 {
+			return items, nil
+		} else {
+			errs = append(errs, "http: 结果页无可解析条目")
 		}
-		return nil, httpErr
 	}
-	items := parseEngine(engine.Name, raw, s.cfg.MaxResults, engine.URL)
-	if len(items) == 0 {
-		return nil, ErrNoResult
+	// HTTP 失败或被反爬拦截：回退浏览器渲染（不再重复走 HTTP，避免同一地址抓两遍）
+	raw, err := s.fetchPageWith(engineCtx, target, false)
+	if err != nil {
+		errs = append(errs, "browser: "+err.Error())
+	} else if items := parseEngine(engine.Name, raw, s.cfg.MaxResults, engine.URL); len(items) > 0 {
+		return items, nil
+	} else {
+		errs = append(errs, "browser: 结果页无可解析条目")
 	}
-	return items, nil
+	if len(errs) == 0 {
+		errs = append(errs, "no fetch backend available")
+	}
+	return nil, errors.New(strings.Join(errs, "; "))
 }
 
 // fetchPageWithTimeout 给单个网页套上独立超时：
@@ -571,10 +580,16 @@ func (s *Service) fetchPageWithTimeout(ctx context.Context, target string) ([]by
 	return raw, err
 }
 
-// fetchPage 取页面：优先 Obscura CLI（毫秒级），其次普通 HTTP，最后才用 MCP 浏览器。
+// fetchPage 取网页正文：优先 Obscura CLI（毫秒级），其次普通 HTTP，最后才用 MCP 浏览器。
 // MCP 的 browser_navigate 要等页面地址切换，单次经常 5 秒；只有需要 JS 渲染
 // 且前两者都失败时才值得付出这个代价。
 func (s *Service) fetchPage(ctx context.Context, target string) ([]byte, error) {
+	return s.fetchPageWith(ctx, target, s.cfg.HTTPFallback)
+}
+
+// fetchPageWith 是 fetchPage 的实现；allowHTTP 控制是否尝试普通 HTTP 通道。
+// 搜索引擎结果页已经先走过 HTTP，回退浏览器渲染时传 false，避免同一地址再抓一遍。
+func (s *Service) fetchPageWith(ctx context.Context, target string, allowHTTP bool) ([]byte, error) {
 	var errs []string
 	if s.cfg.ObscuraBin != "" {
 		raw, err := s.fetchWithObscura(ctx, target)
@@ -585,7 +600,7 @@ func (s *Service) fetchPage(ctx context.Context, target string) ([]byte, error) 
 			errs = append(errs, "obscura: "+err.Error())
 		}
 	}
-	if s.cfg.HTTPFallback {
+	if allowHTTP {
 		raw, err := s.fetchHTTP(ctx, target)
 		if err == nil && len(raw) > 0 {
 			return raw, nil
@@ -880,6 +895,8 @@ func parseEngine(name string, raw []byte, limit int, base string) []Result {
 		return parseSogou(raw, limit, base)
 	case strings.Contains(strings.ToLower(name), "baidu"):
 		return parseBaidu(raw, limit, base)
+	case strings.Contains(strings.ToLower(name), "360") || strings.EqualFold(strings.TrimSpace(name), "so"):
+		return parse360(raw, limit, base)
 	default:
 		return parse(raw, limit)
 	}
@@ -987,6 +1004,52 @@ func parseBaidu(raw []byte, limit int, base string) []Result {
 			Title:   title,
 			URL:     href,
 			Snippet: truncate(cleanText(item.Find(".c-abstract, .content-right_8Zs40").First().Text()), 320),
+		})
+		return true
+	})
+	return items
+}
+
+// parse360 解析 360 搜索（www.so.com）的网页结果。
+//
+// 结果块是 <li class="res-list ...">；标题在 <h3 class="res-title"><a ...>，
+// 真实地址在 a 标签的 data-mdurl 属性（href 是 so.com 的跳转链），摘要在
+// <p class="res-desc">。没有 data-mdurl 时退回 href，让后续抓取跟着跳转。
+//
+// 360 对高频请求会返回「访问异常页面」（没有 res-list 块），此时解析结果为空、
+// 由上层回退或其它引擎补位——不要在这里重试，重试只会更快触发限流。
+func parse360(raw []byte, limit int, base string) []Result {
+	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil
+	}
+	var items []Result
+	seen := make(map[string]struct{})
+	doc.Find("li.res-list").EachWithBreak(func(_ int, item *goquery.Selection) bool {
+		if len(items) >= limit {
+			return false
+		}
+		link := item.Find("h3.res-title a").First()
+		if link.Length() == 0 {
+			return true
+		}
+		href, _ := link.Attr("data-mdurl")
+		if strings.TrimSpace(href) == "" {
+			href, _ = link.Attr("href")
+		}
+		href = resolveHrefBase(href, base)
+		title := cleanText(link.Text())
+		if href == "" || title == "" {
+			return true
+		}
+		if _, ok := seen[href]; ok {
+			return true
+		}
+		seen[href] = struct{}{}
+		items = append(items, Result{
+			Title:   title,
+			URL:     href,
+			Snippet: truncate(cleanText(item.Find(".res-desc, .res-rich").First().Text()), 320),
 		})
 		return true
 	})

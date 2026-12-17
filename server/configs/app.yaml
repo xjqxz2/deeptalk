@@ -100,20 +100,21 @@ web_search:
   page_timeout_sec: 15
   # 兼容旧的单引擎配置；engines 非空时优先使用多引擎
   engine_url: https://cn.bing.com/search?q={query}&mkt=zh-CN&setlang=zh-Hans&cc=CN
-  # 多引擎 RRF（Reciprocal Rank Fusion）融合；百度权重最低
+  # 多引擎 RRF（Reciprocal Rank Fusion）融合。
+  # 只保留实测能从本机「普通 HTTP」拿到可解析结果页的引擎：
+  #   bing（cn.bing.com）：0.3–0.5s，8/8 稳定，是主力
+  #   360（www.so.com）  ：0.3–0.5s，作中文补充；高频请求会被反爬拦成「访问异常页面」，
+  #                        此时解析为空、由 bing 兜底，不要重试（越重试越容易被限）
+  # 已移除：zhihu（HTTP 0B / obscura 只回 678B 反爬页）、
+  #         baidu（obscura 10.7s 必超预算、HTTP 被拦）、
+  #         sogou（HTTP 被验证页拦、只能 obscura 4.1s）
   engines:
     - name: bing
       url: https://cn.bing.com/search?q={query}&mkt=zh-CN&setlang=zh-Hans&cc=CN
       weight: 1.0
-    - name: zhihu
-      url: https://www.zhihu.com/search?type=content&q={query}
-      weight: 1.0
-    - name: sogou
-      url: https://www.sogou.com/web?query={query}
+    - name: "360"
+      url: https://www.so.com/s?q={query}
       weight: 0.8
-    - name: baidu
-      url: https://www.baidu.com/s?wd={query}
-      weight: 0.5
   # 单次回答最多引用的来源数
   max_results: 5
   # 多引擎并发数（默认 5）
