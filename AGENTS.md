@@ -452,6 +452,13 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - **iOS 粘贴后焦点修复**：iOS Safari 粘贴后输入框可能悄悄失焦（键盘还在却打不出字，中文输入法尤其明显，
   严重时整页按钮都点不动）。仅当「粘贴前聚焦、粘贴后失焦」时 `focus()` 并把光标放回插入后的位置；
   仍聚焦时不做任何操作，避免无谓打断键盘。图片粘贴仍按附件上传，文本粘贴走浏览器默认行为。
+- **iOS 27 键盘上方的「从…粘贴」候选会让输入法坏掉**（2026-12 排查确认，**不是本项目的 bug**）：
+  用户点键盘上方那条「从 Safari 粘贴 / 从…粘贴」后，拼音/日文输入法还在但打字只出原始字母、
+  没有候选词，**Safari 打开本站在同一台手机上也能复现**，收键盘再点回来也不一定恢复。
+  这是 iOS 27 新增的粘贴候选与 WebKit 输入代理失同步导致的系统 bug（Anki、Flutter 等第三方
+  输入宿主同样中招，WebKit 的修复尚未随系统发布）。页面代码无法修：**让用户改用「长按输入框 → 粘贴」
+  （编辑菜单里的粘贴不触发该 bug）**；已经坏掉时刷新页面 / 用地球仪切一下键盘语言 / 回主屏再进 App。
+  不要为了它去改输入框的 `:value`、组词或粘贴逻辑（曾误判为受控组件问题改过一轮，真正原因在系统）。
 - 移动端输入框 `font-size` 保持 ≥16px（`max-width: 768px` 覆盖），否则 iOS 聚焦会自动放大页面。
 
 ### 7.3 小程序 WebSocket
@@ -610,6 +617,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 输入框用 `:value` + 每次 input 回写父组件 | iOS Safari 组词中回灌/重排，候选消失、拼音上不了屏 | 本地 `draft` + 原生 `v-model`，组词中不回写、不改高度，`compositionend` 后再同步 |
 | Enter 守卫只认 `isComposing` | Safari 确认候选的 keydown 在 compositionend 之后且 isComposing=false，回车被当成发送/换行 | 同时看 `composing` 标志与 `keyCode === 229`；失焦复位组词标志 |
 | iOS 粘贴后不管焦点 | 粘贴后输入框悄悄失焦，键盘还在却打不出字（中文尤甚），严重时整页按钮点不动 | 仅当粘贴前聚焦、粘贴后失焦时恢复焦点与光标（放到插入后位置） |
+| 用户点 iOS 27 键盘上方「从…粘贴」候选后中文输入法失效 | 键盘还是拼音但只能打出英文/原始拼音字母（Safari 与 PWA 都复现，系统 bug） | 让用户长按输入框走编辑菜单的「粘贴」；已坏时刷新/切换键盘语言/回主屏；不要改组件绑定 |
 | nginx 给应用响应 `add_header Access-Control-Allow-Origin` | 网关自己也发一份，两个 ACAO 浏览器直接判 CORS 失败（`200` 但 `CORS error`） | 先 `proxy_hide_header Access-Control-Allow-Origin;` 屏蔽上游的，再 add_header，保证只有一份 |
 | 沙箱 iframe 里应用发 POST/PUT/DELETE 全部失败 | opaque origin 会先发 OPTIONS 预检，deepapps 网关对 OPTIONS 回 **501**，请求卡在预检 | nginx 的 `/apps/` 里直接应答 OPTIONS（204 + CORS 头），并给真实响应加 `add_header Access-Control-Allow-Origin '*' always`（`always` 不能省，否则 4xx 响应没有该头） |
 | 应用面板常驻挂载（不写 `v-if`） | 关闭时也白占 480px，顶栏按钮被挤到中间 | `v-if="appPanel.open"` 才渲染 |
