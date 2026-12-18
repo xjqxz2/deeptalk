@@ -112,61 +112,6 @@ function isIOS(): boolean {
 }
 
 /**
- * 是否 iOS 27 及以上的 Safari（UA 里 `Version/27.x`）。
- * iOS 27 键盘上方的「从…粘贴」候选会把输入法组词卡死（粘贴后只能打出原始英文字母），
- * 下面的页面层粘贴接管只在这个系统版本上启用，避免影响其它 iOS 版本的原生粘贴。
- */
-function isIOS27OrLater(): boolean {
-  if (!isIOS()) return false
-  const matched = /Version\/(\d+)/.exec(navigator.userAgent)
-  return !!matched && Number(matched[1]) >= 27
-}
-
-/** 最近一次在 paste 事件里接管文本粘贴的时间戳（毫秒），用于避免 beforeinput 再插一遍。 */
-let pasteHandledAt = 0
-
-/** 剪贴板换行统一成 textarea 使用的 `\n`，否则长度校验会把 `\r\n` 误判成插入失败。 */
-function normalizePastedText(text: string): string {
-  return text.replace(/\r\n?/g, '\n')
-}
-
-/**
- * 用普通编辑命令把纯文本插入选区（iOS 27 粘贴绕行实验）。
- *
- * 系统粘贴走的是 WebKit/UIKit 的粘贴路径，iOS 27 键盘上方的「从…粘贴」候选正是从这里
- * 把输入法状态弄坏的。这里改成页面自己插入：优先 `execCommand('insertText')`（与正常
- * 打字走同一条编辑路径，会自己派发 input 让 v-model 同步）；失败或长度不符时直接替换
- * 选区并手动派发 input 兜底。插入后光标落在新文本末尾。
- */
-function insertPlainText(element: HTMLTextAreaElement, text: string, start: number, end: number): void {
-  const original = element.value
-  const expectedLength = original.length - (end - start) + text.length
-  element.focus()
-  try {
-    element.setSelectionRange(start, end)
-  } catch {
-    // 个别状态下选区不可设：仍按 start/end 计算替换结果
-  }
-  let inserted = false
-  try {
-    inserted = document.execCommand('insertText', false, text)
-  } catch {
-    inserted = false
-  }
-  if (!inserted || element.value.length !== expectedLength) {
-    // 兜底：基于粘贴前的原文按选区拼接，再派发 input 让 v-model 把值同步回父组件
-    element.value = original.slice(0, start) + text + original.slice(end)
-    element.dispatchEvent(new Event('input', { bubbles: true }))
-  }
-  const caret = start + text.length
-  try {
-    element.setSelectionRange(caret, caret)
-  } catch {
-    // 忽略选区设置失败；聚焦和文本插入已完成
-  }
-}
-
-/**
  * iOS Safari 的粘贴焦点修复。
  *
  * iOS 在粘贴时焦点状态不稳定：粘贴后输入框可能悄悄失焦（选区也丢了），之后键盘看着还在、
@@ -193,10 +138,7 @@ function restoreFocusAfterPaste(element: HTMLTextAreaElement): void {
   }, 0)
 }
 
-/**
- * 粘贴：图片改成上传附件；iOS 27 的文本粘贴改走页面自己插入（见 insertPlainText），
- * 用来绕开系统「从…粘贴」候选触发输入法卡死的 bug；其余情况走浏览器默认粘贴。
- */
+/** 粘贴：图片改成上传附件，文本仍走浏览器默认粘贴；iOS 粘贴后补一次焦点恢复。 */
 function onPaste(event: ClipboardEvent): void {
   const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith('image/'))
   if (files.length) {
@@ -205,36 +147,7 @@ function onPaste(event: ClipboardEvent): void {
     return
   }
   const element = event.currentTarget as HTMLTextAreaElement | null
-  // 组词中不接管：让系统先结束当前组词（正常打字时不会在这里粘贴）
-  if (element && isIOS27OrLater() && !composing.value) {
-    const text = normalizePastedText(event.clipboardData?.getData('text/plain') ?? '')
-    if (text) {
-      event.preventDefault()
-      pasteHandledAt = Date.now()
-      insertPlainText(element, text, element.selectionStart, element.selectionEnd)
-      return
-    }
-  }
   if (element) restoreFocusAfterPaste(element)
-}
-
-/**
- * 兜底拦截粘贴：有的 iOS 粘贴路径不走 DOM paste 事件，而是直接派发
- * `beforeinput(inputType=insertFromPaste)`。能拿到文本就同样改成页面自己插入；
- * 拿不到文本（或刚刚已经在 paste 事件里处理过）就放行默认行为。
- */
-function onBeforeInput(event: InputEvent): void {
-  if (!isIOS27OrLater() || composing.value) return
-  if (event.inputType !== 'insertFromPaste') return
-  if (Date.now() - pasteHandledAt < 300) return
-  const element = event.currentTarget as HTMLTextAreaElement | null
-  if (!element) return
-  const raw = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
-  const text = normalizePastedText(raw)
-  if (!text) return
-  event.preventDefault()
-  pasteHandledAt = Date.now()
-  insertPlainText(element, text, element.selectionStart, element.selectionEnd)
 }
 
 /** 开始用输入法组词。 */
@@ -411,7 +324,6 @@ defineExpose({ focus })
         aria-label="消息输入框"
         @keydown="onKeydown"
         @paste="onPaste"
-        @beforeinput="onBeforeInput"
         @compositionstart="onCompositionStart"
         @compositionend="onCompositionEnd"
         @blur="onBlur"
