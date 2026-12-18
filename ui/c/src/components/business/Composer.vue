@@ -48,7 +48,13 @@ const emit = defineEmits<{
 const textarea = ref<HTMLTextAreaElement | null>(null)
 /** 文件选择框引用。 */
 const fileInput = ref<HTMLInputElement | null>(null)
-/** 中文输入法组合态，避免候选词回车被当成发送。 */
+/**
+ * 本地草稿：textarea 用原生 v-model 绑定，由 Vue 负责输入法组合态（组词期间不更新绑定值）。
+ * 之前是 `:value="text"` + 每次 input 都 emit：iOS Safari 在组词过程中收到父组件重渲染/回灌
+ * 会打断输入法（候选消失、拼音上不了屏），粘贴后尤其容易触发。
+ */
+const draft = ref(props.text)
+/** 中文输入法组合态：组词中不发送、不改高度、不覆盖草稿。 */
 const composing = ref(false)
 
 const canSend = computed(
@@ -65,6 +71,8 @@ const sendLabel = computed(() => (props.generating ? '插话' : '发送消息'))
 function resize(): void {
   const element = textarea.value
   if (!element) return
+  // 组词期间不动布局：iOS Safari 在候选阶段改输入框高度会打断候选上屏。
+  if (composing.value) return
   // 移动端首帧可能宽度为 0；此时按宽度 0 计算 scrollHeight 会把占位文案折成多行，
   // 留下一个异常高的输入框。先给最小高度，等真实布局完成后再计算。
   if (element.clientWidth === 0) {
@@ -79,16 +87,9 @@ function resize(): void {
 function focus(): void {
   nextTick(() => {
     textarea.value?.focus()
-    const length = textarea.value?.value.length ?? 0
+    const length = draft.value.length
     textarea.value?.setSelectionRange(length, length)
   })
-}
-
-/** 输入时同步到父组件并重算高度。 */
-function onInput(event: Event): void {
-  const value = (event.target as HTMLTextAreaElement).value
-  emit('update:text', value)
-  resize()
 }
 
 /** 打开系统文件选择框。 */
@@ -104,19 +105,84 @@ function onFileChange(event: Event): void {
   if (files.length) emit('add-files', files)
 }
 
-/** 粘贴图片：只拦截图片，文本粘贴仍走浏览器默认行为。 */
-function onPaste(event: ClipboardEvent): void {
-  const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith('image/'))
-  if (!files.length) return
-  event.preventDefault()
-  emit('add-files', files)
+/** 是否 iOS/iPadOS（iPadOS 13+ 的 UA 伪装成 Mac，用触点数区分）。 */
+function isIOS(): boolean {
+  if (/iP(ad|hone|od)/.test(navigator.userAgent)) return true
+  return navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1
 }
 
-/** 键盘规则：Enter 发送、Shift+Enter 换行、输入法组合态回车不发送。 */
+/**
+ * iOS Safari 的粘贴焦点修复。
+ *
+ * iOS 在粘贴时焦点状态不稳定：粘贴后输入框可能悄悄失焦（选区也丢了），之后键盘看着还在、
+ * 却打不出字（中文输入法尤其明显），严重时整页按钮都点不动。只在「粘贴前已聚焦、粘贴后
+ * 却失焦」时把焦点和光标放回粘贴后的末尾；仍聚焦时什么都不做，避免无谓打断键盘。
+ */
+function restoreFocusAfterPaste(element: HTMLTextAreaElement): void {
+  if (!isIOS()) return
+  if (document.activeElement !== element) return
+  const start = element.selectionStart
+  const end = element.selectionEnd
+  const beforeLength = element.value.length
+  window.setTimeout(() => {
+    if (document.activeElement === element) return
+    // 粘贴可能替换了选区：新光标 = 替换起点 + 实际插入长度
+    const inserted = Math.max(0, element.value.length - beforeLength + (end - start))
+    const caret = start + inserted
+    element.focus()
+    try {
+      element.setSelectionRange(caret, caret)
+    } catch {
+      // 个别状态下 setSelectionRange 会抛错；聚焦成功已能恢复输入
+    }
+  }, 0)
+}
+
+/** 粘贴：图片改成上传附件，文本仍走浏览器默认粘贴；iOS 粘贴后补一次焦点恢复。 */
+function onPaste(event: ClipboardEvent): void {
+  const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith('image/'))
+  if (files.length) {
+    event.preventDefault()
+    emit('add-files', files)
+    return
+  }
+  const element = event.currentTarget as HTMLTextAreaElement | null
+  if (element) restoreFocusAfterPaste(element)
+}
+
+/** 开始用输入法组词。 */
+function onCompositionStart(): void {
+  composing.value = true
+}
+
+/**
+ * 组词结束：把最终上屏的文字同步给父组件，再重算高度。
+ * 正常情况下 v-model 会在 compositionend 补发 input 更新 draft，这里再兜一次底，
+ * 兼容不同 Safari 版本的事件顺序。
+ */
+function onCompositionEnd(): void {
+  composing.value = false
+  const value = textarea.value?.value ?? ''
+  if (value !== draft.value) draft.value = value
+  if (value !== props.text) emit('update:text', value)
+  nextTick(resize)
+}
+
+/** 失焦时复位组词标志：组词中途失焦时浏览器可能不发 compositionend。 */
+function onBlur(): void {
+  composing.value = false
+  // v-model 依赖元素上的 composing 标志；若它停在 true，之后的输入会被全部忽略。
+  const element = textarea.value as (HTMLTextAreaElement & { composing?: boolean }) | null
+  if (element?.composing) element.composing = false
+}
+
+/** 键盘规则：Enter 发送、Shift+Enter 换行、输入法组词中的回车不发送。 */
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Enter') return
   if (event.shiftKey) return
-  if (composing.value || event.isComposing) return
+  // Safari 会在 compositionend 之后才派发「确认候选」的 keydown（此时 isComposing 已是
+  // false），只认 isComposing 会把确认候选的回车拦成发送/换行，所以还要看 keyCode 229。
+  if (composing.value || event.isComposing || event.keyCode === 229) return
   event.preventDefault()
   if (!canSend.value) return
   emit('send')
@@ -128,11 +194,26 @@ function submit(): void {
   emit('send')
 }
 
+// 父组件改 text（发送后清空、发送失败恢复、待发送回填）时同步到本地草稿；
+// 组词过程中不覆盖，避免打断输入法。
 watch(
   () => props.text,
-  () => {
+  (value) => {
+    if (composing.value) return
+    if (value !== draft.value) draft.value = value
     nextTick(resize)
   },
+)
+
+// 本地草稿变化回写父组件；同步监听保证按 Enter 时父组件的 prompt 已是最新值。
+watch(
+  draft,
+  (value) => {
+    if (composing.value) return
+    if (value !== props.text) emit('update:text', value)
+    nextTick(resize)
+  },
+  { flush: 'sync' },
 )
 
 function onViewportResize(): void {
@@ -235,17 +316,17 @@ defineExpose({ focus })
       />
       <textarea
         ref="textarea"
+        v-model="draft"
         class="composer-input"
-        :value="text"
         rows="1"
         :placeholder="placeholder"
         :disabled="disabled"
         aria-label="消息输入框"
-        @input="onInput"
         @keydown="onKeydown"
         @paste="onPaste"
-        @compositionstart="composing = true"
-        @compositionend="composing = false"
+        @compositionstart="onCompositionStart"
+        @compositionend="onCompositionEnd"
+        @blur="onBlur"
       />
       <div class="composer-toolbar">
         <div class="toolbar-left">

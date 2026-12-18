@@ -438,6 +438,22 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 前端拖拽挂在页面根节点：`dragenter/dragleave` 会因子元素进出反复触发，
   用 `dragDepth` 计数避免遮罩闪烁；`dragover` 必须 `preventDefault`，否则浏览器会用文件打开页面。
 
+### 7.2.13 输入框（Composer）与 iOS 输入法 / 粘贴
+
+- 输入框是**本地 `draft` + 原生 `v-model`**（`Composer.vue`），父组件通过 `v-model:text` 双向同步：
+  **输入法组词期间不回写父组件、不重算高度**，`compositionend` 后再同步最终文字（并兜底 emit，
+  兼容 Safari 与 Chromium 不同的 `compositionend` / `input` 先后顺序）。不要改回 `:value="text"` +
+  每次 input 都 emit：iOS Safari 在组词中收到父组件回灌/重排会打断输入法（候选消失、拼音上不了屏）。
+- **Enter 发送守卫**：`composing`、`event.isComposing` 之外还要看 `event.keyCode === 229`——
+  Safari 会在 `compositionend` 之后才派发确认候选的 keydown（此时 `isComposing` 已是 false），
+  只认 isComposing 会把确认候选的回车拦成发送或换行。
+- **失焦要复位组词标志**（包括 Vue 写在元素上的 `composing`）：组词中途失焦时浏览器可能不发
+  `compositionend`，标志停在 true 会让后续输入被忽略、Enter 发不出去。
+- **iOS 粘贴后焦点修复**：iOS Safari 粘贴后输入框可能悄悄失焦（键盘还在却打不出字，中文输入法尤其明显，
+  严重时整页按钮都点不动）。仅当「粘贴前聚焦、粘贴后失焦」时 `focus()` 并把光标放回插入后的位置；
+  仍聚焦时不做任何操作，避免无谓打断键盘。图片粘贴仍按附件上传，文本粘贴走浏览器默认行为。
+- 移动端输入框 `font-size` 保持 ≥16px（`max-width: 768px` 覆盖），否则 iOS 聚焦会自动放大页面。
+
 ### 7.3 小程序 WebSocket
 
 `/api/v1/c/ws`，帧格式 `{type, ...}`：`send / stop / interject`。**`ws.send(frame)` 内部已经 `JSON.stringify`，调用方必须传对象，不能传字符串**（否则服务端解析失败直接断连）。
@@ -591,6 +607,9 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 记忆开关合并成一个 | 用户想「继续学但这条别带记忆」时无解，只能二选一 | `enabled`（自动学习）与 `inject`（对话注入）分开，两个入口各自独立 |
 | 文档附件同时塞进 `image_url` | 把 base64 的 MD/PDF 当图片喂给视觉模型，白烧 token 还可能报错 | `injectImages` 按 `Info.Kind == "image"` 过滤，文档只走 `injectDocuments` |
 | 拖拽遮罩用 `dragleave` 直接关闭 | 鼠标划过子元素就闪一下，体验很脏 | 用 `dragDepth` 计数，归零才关 |
+| 输入框用 `:value` + 每次 input 回写父组件 | iOS Safari 组词中回灌/重排，候选消失、拼音上不了屏 | 本地 `draft` + 原生 `v-model`，组词中不回写、不改高度，`compositionend` 后再同步 |
+| Enter 守卫只认 `isComposing` | Safari 确认候选的 keydown 在 compositionend 之后且 isComposing=false，回车被当成发送/换行 | 同时看 `composing` 标志与 `keyCode === 229`；失焦复位组词标志 |
+| iOS 粘贴后不管焦点 | 粘贴后输入框悄悄失焦，键盘还在却打不出字（中文尤甚），严重时整页按钮点不动 | 仅当粘贴前聚焦、粘贴后失焦时恢复焦点与光标（放到插入后位置） |
 | nginx 给应用响应 `add_header Access-Control-Allow-Origin` | 网关自己也发一份，两个 ACAO 浏览器直接判 CORS 失败（`200` 但 `CORS error`） | 先 `proxy_hide_header Access-Control-Allow-Origin;` 屏蔽上游的，再 add_header，保证只有一份 |
 | 沙箱 iframe 里应用发 POST/PUT/DELETE 全部失败 | opaque origin 会先发 OPTIONS 预检，deepapps 网关对 OPTIONS 回 **501**，请求卡在预检 | nginx 的 `/apps/` 里直接应答 OPTIONS（204 + CORS 头），并给真实响应加 `add_header Access-Control-Allow-Origin '*' always`（`always` 不能省，否则 4xx 响应没有该头） |
 | 应用面板常驻挂载（不写 `v-if`） | 关闭时也白占 480px，顶栏按钮被挤到中间 | `v-if="appPanel.open"` 才渲染 |
