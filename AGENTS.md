@@ -489,19 +489,25 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - **开关给前端**：`GET /c/speech/config`（已登录，始终 200）返回 `{enabled}`；未配置时
   `enabled=false`，C 端不显示麦克风按钮（Composer 仅在 `voiceAvailable` 为真时渲染）；
   别把未配置做成报错，也别放进匿名的 `/c/auth/config`。
-- **交互（微信式按住说话，2026-12-21 起）**：**按住麦克风开始录音**（`pointerdown` 里调
-  `voice.start()`，`getUserMedia` 必须在用户手势调用栈里；按钮 `touch-action: none`、禁选中/长按菜单，
+- **交互（微信式按住说话，2026-12-21 起）**：输入区有**文字 / 语音两种模式**——工具栏最左的
+  麦克风按钮切换（语音模式下变成键盘图标），**语音模式用整块「按住 说话」大按钮替换输入框**
+  （`Composer.vue` 的 `voiceMode` + `.hold-talk-btn`，宽 100%、高 52px；发送按钮在语音模式隐藏，
+  `canSend` 也检查 `!voiceMode`），不要缩回小图标麦克风——用户明确要微信那种大方块按钮。
+  **按住大按钮开始录音**（`pointerdown` 里调 `voice.start()`，`getUserMedia` 必须在用户手势调用栈里；
+  按钮 `touch-action: none`、禁选中/长按菜单，
   并 `setPointerCapture` + window 级 `pointermove/pointerup/pointercancel/blur` 监听，手指滑出按钮也能
   收到事件）。按住期间显示全屏遮罩 HUD：计时（`0:05`）、「松开 转文字」、「↑ 上滑取消」；
   **上滑 ≥ `VOICE_CANCEL_DISTANCE`(60px) 进入取消区**（HUD 变红、「松开 取消」、「↓ 下滑回到录音区可继续」，
-  支持时轻微震动），滑回阈值内恢复；**松手在取消区 → 取消且不上传**；否则结束录音并转写。
+  支持时轻微震动；大按钮也同步变红显示「松开 取消」），滑回阈值内恢复；
+  **松手在取消区 → 取消且不上传**；否则结束录音并转写。
   等待麦克风授权时松手就放弃本次；`pointercancel`/窗口失焦也取消（不提交半截录音）。
   录音短于 `MIN_VOICE_MS`(300ms) 当误触：取消并提示「说话时间太短，请按住说话」，不白发识别请求。
   识别中遮罩显示进度与「取消识别」（abort 上传，迟到结果按会话号丢弃）。键盘无障碍：空格/回车按住说话，
   Esc/↑ 进入取消区，↓ 恢复。**不要再改回「点一下开始、再点一下结束」**。
-  `canSend` 与 Enter 守卫都要求 `pressing === false && voicePhase === 'idle'`，按住 / 录音 / 识别中不能发送。
-  识别成功按录音前光标插入（草稿未变时）；草稿变了按当前光标或末尾追加，不覆盖用户新输入；
-  插入后聚焦并把光标放到插入文本末尾。
+  `canSend` 与 Enter 守卫都要求 `!pressing && voicePhase === 'idle'`，按住 / 录音 / 识别中不能发送。
+  **转写成功自动切回文字模式**并把文字插入「进入语音模式前记录的光标」（`voiceCaret`，草稿未变时；
+  变了按当前光标或末尾追加），插入后聚焦并把光标放到插入文本末尾；取消 / 太短 / 失败留在语音模式方便重试；
+  手动切回文字模式时恢复原光标并聚焦。
 - **权限与环境**：`getUserMedia` 需要安全上下文（HTTPS / localhost）；iOS PWA 需允许「小橘」
   使用麦克风；权限被拒 / 无麦克风 / 被占用分别给可操作提示；组件卸载自动取消并释放轨道、
   关闭 AudioContext。**首次授权弹窗会打断按住手势（pointercancel）并取消本次录音**，允许后再按住一次即可；
@@ -533,7 +539,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   落库、掩码回显、空白不覆盖、与检索 Key 互不影响；Playwright 用 Chromium fake media
   （`--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`）验证按住说话全流程：
   鼠标/键盘/真实触摸（CDP `Input.dispatchTouchEvent`）按住→松开插入、上滑取消不上传、滑回恢复、
-  太短提示、识别中取消、错误复位、WAV 16k 单声道校验与未配置隐藏入口；以及语音统计页四粒度切换 /
+  太短提示、识别中取消、错误复位、WAV 16k 单声道校验与未配置隐藏入口；语音模式还覆盖「输入框被大按钮
+  覆盖 / 发送按钮隐藏 / 转写成功自动切回文字并恢复光标 / 切回文字恢复光标」；以及语音统计页四粒度切换 /
   桶数 / 数值 / CSV 导出。
 
 ### 7.3 小程序 WebSocket
@@ -700,6 +707,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 只在按钮上监听 `pointerup` / 不捕获指针 | 手指滑出按钮或遮罩盖住按钮后收不到松开，麦克风一直开着 | `setPointerCapture` + window 监听；`pointercancel` 与窗口 `blur` 也取消；`touch-action:none` 防滚动打断 |
 | 语音遮罩让整个屏幕拦截点击 | 识别中无法取消、或按住时滑动触发页面滚动 | 遮罩容器 `pointer-events: none`、HUD 面板 `auto`；录音期 `touch-action:none`；识别中「取消识别」按钮可点 |
 | 把 C 端「模型选不了」当 bug | 其实是后台给该用户指定了模型（`pinned_model_id>0`），旧界面是灰色禁用下拉框，手机看不到原因 | 后台「用户管理 → 使用的模型」选「跟随平台默认」取消指定；C 端锁定态改成带锁按钮 + 点击 toast 说明 |
+| 语音只做一个小麦克风图标 | 图标太小、找不到「按住说话」；微信用户预期是覆盖输入框的整块按钮 | 工具栏麦克风按钮切换语音模式，输入框被 100% 宽、52px 高的「按住 说话」大按钮替换；成功转写自动切回文字框 |
+| 语音模式仍显示发送按钮 / 输入框 | 两种模式叠在一起、布局奇怪，用户不知道按哪里说话 | 语音模式隐藏 textarea 与发送按钮（停止生成仍保留）；`canSend` 检查 `!voiceMode`；切回时恢复输入框与光标 |
 | `speech.Usage` 不写 `TableName()` | GORM 默认表名是泛化的 `usages`，将来容易与其它模块撞名 | 固定 `speech_usages`；迁移挂在 `bootstrap/database.go` |
 | 语音统计用 UTC 或 SQLite `date(created_at)` 分天 | 北京时间 0–8 点的记录落到前一天/前一月 | 用 `Location`（默认 `time.Local`，容器 TZ=Asia/Shanghai）在 Go 里按本地时间分桶；SQL 多取 48 小时冗余防文本比较漏边界 |
 | 失败 / 取消的语音请求也记入用量 | 与 DeepSeek 计费口径不一致（失败不计费），预计费用虚高 | 只在 `Transcribe` 成功后 `RecordUsage`；失败只报错不记账 |

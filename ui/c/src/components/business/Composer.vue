@@ -60,12 +60,20 @@ const draft = ref(props.text)
 const composing = ref(false)
 
 /**
- * 语音输入：按住麦克风说话（微信式：上滑取消、松开转文字/取消）→ 浏览器内转 16 kHz WAV
+ * 语音输入：微信式按住说话——输入框可切换成整块「按住 说话」大按钮（覆盖输入框），
+ * 按住说话、上滑取消、松开转成文字插回输入框。录音在浏览器内转 16 kHz WAV
  * → 服务端 DeepSeek ASR 转写 → 插入草稿。
  * 是否显示麦克风由后台是否配置了语音 Key 决定（/c/speech/config）。
  */
 const voiceAvailable = ref(false)
-/** 麦克风按钮引用：按住时做指针捕获，松手/取消时释放。 */
+/**
+ * 是否处于语音模式：true 时用整块「按住 说话」大按钮替换输入框（微信式），
+ * false 时显示普通文字输入框；转写成功会自动切回文字模式并把文字插回输入框。
+ */
+const voiceMode = ref(false)
+/** 进入语音模式前输入框的光标/选区，用于语音文字插回原位置，以及切回文字时恢复光标。 */
+const voiceCaret = ref<{ start: number; end: number } | null>(null)
+/** 按住说话大按钮引用：按住时做指针捕获，松手/取消时释放。 */
 const voiceButton = ref<HTMLButtonElement | null>(null)
 /** 按住手势进行中（含等待麦克风授权阶段）；用来显示遮罩与禁止发送。 */
 const pressing = ref(false)
@@ -91,7 +99,7 @@ const {
   stop: stopVoice,
   cancel: cancelVoice,
 } = useVoiceInput({
-  onText: (text) => insertVoiceText(text),
+  onText: (text) => handleVoiceText(text),
   onError: (voiceMessage) => {
     voiceRange.value = null
     // 出错时结束按住手势，避免遮罩与 window 监听残留
@@ -104,21 +112,29 @@ const {
 /** 语音遮罩：按住（含开启麦克风）/ 录音 / 识别中都显示。 */
 const voiceOverlayVisible = computed(() => pressing.value || voicePhase.value !== 'idle')
 
+/** 语音模式大按钮文案：随按住 / 取消 / 识别状态变化（微信式「按住 说话」→「松开 转文字」）。 */
+const holdTalkLabel = computed(() => {
+  if (voicePhase.value === 'transcribing') return '正在识别语音…'
+  if (pressing.value) return cancelArmed.value ? '松开 取消' : '松开 转文字'
+  return '按住 说话'
+})
+
 const canSend = computed(
   () =>
     (props.text.trim().length > 0 || (props.attachments?.length ?? 0) > 0) &&
     !props.uploading &&
     !props.disabled &&
+    // 语音模式下输入框被大按钮覆盖，发送按钮隐藏；这里再兜一层避免误触发送
+    !voiceMode.value &&
     // 按住/录音/识别期间不允许发送，避免把半截内容发出去或与转写结果抢输入框
     !pressing.value &&
     voicePhase.value === 'idle',
 )
 
-/** 麦克风按钮文案：随录音状态变化。 */
+/** 语音模式切换按钮的提示文案。 */
 const voiceButtonTitle = computed(() => {
-  if (voicePhase.value === 'transcribing') return '正在识别语音…'
-  if (pressing.value || voicePhase.value === 'recording') return '松开结束并转写，上滑取消'
-  return '按住说话，上滑取消（最多 2 分钟）'
+  if (voiceMode.value) return '切换回键盘输入'
+  return '切换到语音输入（按住说话）'
 })
 
 /** 生成中按发送是"插话"，会等这一轮结束再处理。 */
@@ -263,18 +279,56 @@ async function loadSpeechConfig(): Promise<void> {
 }
 
 /**
+ * 切换「文字输入 / 按住说话」模式（微信式）：
+ * - 进入语音模式：记下当前光标，收起键盘，输入框换成整块「按住 说话」按钮；
+ * - 切回文字模式：恢复输入框，聚焦并把光标放回原选区。
+ * 按住 / 录音 / 识别中不允许切换，避免打断麦克风与上传。
+ */
+function toggleVoiceMode(): void {
+  if (!voiceAvailable.value || props.disabled || props.uploading) return
+  if (pressing.value || voicePhase.value !== 'idle') return
+  if (voiceMode.value) {
+    voiceMode.value = false
+    const caret = voiceCaret.value
+    voiceCaret.value = null
+    nextTick(() => {
+      const target = textarea.value
+      if (!target) return
+      target.focus()
+      const start = Math.min(caret?.start ?? draft.value.length, draft.value.length)
+      const end = Math.max(start, Math.min(caret?.end ?? start, draft.value.length))
+      try {
+        target.setSelectionRange(start, end)
+      } catch {
+        // 个别移动浏览器在聚焦动画中设置选区会抛错；已聚焦即可
+      }
+      resize()
+    })
+    return
+  }
+  const element = textarea.value
+  const start = Math.min(element?.selectionStart ?? draft.value.length, draft.value.length)
+  const end = Math.max(start, Math.min(element?.selectionEnd ?? start, draft.value.length))
+  voiceCaret.value = { start, end }
+  // 进入语音模式先收起键盘，给大按钮和遮罩让出屏幕
+  element?.blur()
+  voiceMode.value = true
+}
+
+/**
  * 按住说话（微信式交互）：
- * - 按下麦克风开始录音（必须在用户手势的调用栈里，getUserMedia 需要手势）；
+ * - 按住大按钮开始录音（必须在用户手势的调用栈里，getUserMedia 需要手势）；
  * - 按住期间上滑超过阈值进入取消区（再下滑回来可恢复），松手时在取消区则取消；
  * - 松手不在取消区则结束录音并转写，文字插回原光标位置；
  * - 识别中遮罩提供「取消识别」按钮（abort 上传），识别/转写成功后自动收起。
  * 同时支持键盘：空格/回车按住说话，Esc/↑ 进入取消区，↓ 退出取消区。
  */
-/** 记录按住时的输入框选区，作为转写文本的插入位置基准。 */
+/** 记录按住时的插入位置：文字模式下取输入框实时选区，语音模式下用进入前的选区。 */
 function captureVoiceRange(): void {
   const element = textarea.value
-  const start = Math.min(element?.selectionStart ?? draft.value.length, draft.value.length)
-  const end = Math.max(start, Math.min(element?.selectionEnd ?? start, draft.value.length))
+  const fallback = voiceCaret.value ?? { start: draft.value.length, end: draft.value.length }
+  const start = Math.min(element?.selectionStart ?? fallback.start, draft.value.length)
+  const end = Math.max(start, Math.min(element?.selectionEnd ?? fallback.end, draft.value.length))
   voiceRange.value = { start, end, base: draft.value }
 }
 
@@ -454,6 +508,15 @@ function onVoiceButtonBlur(): void {
 }
 
 /**
+ * 语音转写成功：先切回文字模式（让用户看到并编辑文字），再插入到记录的原光标位置。
+ * 先切模式是为了让 textarea 重新挂载，插入时的聚焦与光标定位才有效。
+ */
+function handleVoiceText(spoken: string): void {
+  voiceMode.value = false
+  nextTick(() => insertVoiceText(spoken))
+}
+
+/**
  * 把转写文本插入草稿。
  * 录音前记录了插入范围：识别回来时草稿没被别人改过就插回原光标；改过就按当前光标
  * （或追加到末尾），不覆盖录音期间用户新输入的内容。插入后聚焦并把光标放到文本末尾，
@@ -463,6 +526,7 @@ function insertVoiceText(spoken: string): void {
   const text = spoken.trim()
   const saved = voiceRange.value
   voiceRange.value = null
+  voiceCaret.value = null
   if (!text) return
   const element = textarea.value
   let start = draft.value.length
@@ -613,7 +677,49 @@ defineExpose({ focus })
         multiple
         @change="onFileChange"
       />
+      <!-- 语音模式：整块「按住 说话」大按钮覆盖输入框（微信式交互），上滑取消、松开转文字 -->
+      <button
+        v-if="voiceMode"
+        ref="voiceButton"
+        type="button"
+        class="hold-talk-btn"
+        :class="{
+          'is-pressing': pressing,
+          'is-cancel': cancelArmed,
+          'is-busy': voicePhase === 'transcribing',
+        }"
+        :disabled="disabled || uploading"
+        :title="holdTalkLabel"
+        :aria-label="pressing ? '松开结束并转写，上滑取消' : '按住说话，上滑取消（最多 2 分钟）'"
+        :aria-pressed="pressing || voicePhase === 'recording'"
+        @pointerdown="onVoicePointerDown"
+        @keydown="onVoiceKeydown"
+        @keyup="onVoiceKeyup"
+        @blur="onVoiceButtonBlur"
+        @contextmenu.prevent
+        @dragstart.prevent
+      >
+        <LoadingOutlined v-if="voicePhase === 'transcribing'" spin />
+        <CloseOutlined v-else-if="cancelArmed" class="hold-talk-icon" />
+        <svg
+          v-else
+          class="hold-talk-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="9" y="3" width="6" height="11" rx="3" />
+          <path d="M5 11a7 7 0 0 0 14 0" />
+          <path d="M12 18v3" />
+        </svg>
+        <span>{{ holdTalkLabel }}</span>
+      </button>
       <textarea
+        v-else
         ref="textarea"
         v-model="draft"
         class="composer-input"
@@ -629,42 +735,36 @@ defineExpose({ focus })
       />
       <div class="composer-toolbar">
         <div class="toolbar-left">
-          <button
-            class="icon-btn"
-            type="button"
-            :disabled="disabled || uploading"
-            title="上传图片，或直接粘贴图片"
-            aria-label="上传图片"
-            @click="pickFiles"
-          >
-            <PaperClipOutlined />
-          </button>
-          <!-- 语音输入：仅当后台配置了 DeepSeek 语音 Key 时显示（/c/speech/config） -->
-          <!-- 微信式按住说话：指针按下开始，上滑取消，松开转文字；键盘空格/回车同样按住 -->
+          <!-- 语音输入开关：仅当后台配置了 DeepSeek 语音 Key 时显示（/c/speech/config） -->
           <button
             v-if="voiceAvailable"
-            ref="voiceButton"
-            class="icon-btn voice-btn"
-            :class="{
-              'voice-recording': pressing || voicePhase === 'recording',
-              'voice-transcribing': voicePhase === 'transcribing',
-            }"
+            class="icon-btn voice-mode-btn"
+            :class="{ on: voiceMode }"
             type="button"
-            :disabled="disabled || uploading || voicePhase === 'transcribing'"
+            :disabled="disabled || uploading || pressing || voicePhase !== 'idle'"
             :title="voiceButtonTitle"
             :aria-label="voiceButtonTitle"
-            :aria-pressed="pressing || voicePhase === 'recording'"
-            @pointerdown="onVoicePointerDown"
-            @keydown="onVoiceKeydown"
-            @keyup="onVoiceKeyup"
-            @blur="onVoiceButtonBlur"
-            @contextmenu.prevent
-            @dragstart.prevent
+            :aria-pressed="voiceMode"
+            @click="toggleVoiceMode"
           >
-            <LoadingOutlined v-if="voicePhase === 'transcribing'" spin />
+            <!-- 语音模式显示键盘图标（切回打字），文字模式显示麦克风图标（进入按住说话） -->
+            <svg
+              v-if="voiceMode"
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="2.5" y="6" width="19" height="12" rx="2.5" />
+              <path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M6.5 13h.01M10 13h.01M13.5 13h.01M17 13h.01M8 15.8h8" />
+            </svg>
             <svg
               v-else
-              class="voice-mic-icon"
               viewBox="0 0 24 24"
               width="16"
               height="16"
@@ -679,6 +779,16 @@ defineExpose({ focus })
               <path d="M5 11a7 7 0 0 0 14 0" />
               <path d="M12 18v3" />
             </svg>
+          </button>
+          <button
+            class="icon-btn"
+            type="button"
+            :disabled="disabled || uploading"
+            title="上传图片，或直接粘贴图片"
+            aria-label="上传图片"
+            @click="pickFiles"
+          >
+            <PaperClipOutlined />
           </button>
           <!-- 记忆开关：打开则这轮对话会带上「小橘对你的了解」，关闭则不带 -->
           <button
@@ -701,6 +811,7 @@ defineExpose({ focus })
             停止生成
           </button>
           <button
+            v-if="!voiceMode"
             type="button"
             class="send-btn"
             :class="{ 'send-btn-interject': generating }"
@@ -1104,35 +1215,85 @@ defineExpose({ focus })
   }
 }
 
-.voice-btn {
+/* 语音模式切换按钮（工具栏左侧，麦克风/键盘图标） */
+.voice-mode-btn {
   color: var(--dt-text-muted);
-  touch-action: none;
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-touch-callout: none;
 }
 
-.voice-btn:hover:not(:disabled) {
+.voice-mode-btn:hover:not(:disabled) {
   color: var(--dt-brand);
   background: var(--dt-hover);
 }
 
-.voice-btn.voice-recording {
-  color: var(--dt-danger-text);
-  background: var(--dt-danger-soft);
-}
-
-.voice-btn.voice-recording:hover:not(:disabled) {
-  color: var(--dt-danger-text);
-  background: color-mix(in srgb, var(--dt-danger) 16%, transparent);
-}
-
-.voice-btn.voice-transcribing {
+.voice-mode-btn.on {
   color: var(--dt-brand);
+  background: var(--dt-brand-soft);
 }
 
-.voice-mic-icon {
-  display: block;
+/* 按住说话大按钮：覆盖输入框，微信式「按住 说话」实体块 */
+.hold-talk-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 52px;
+  margin: 0;
+  padding: 0 16px;
+  border: 1px solid var(--dt-line);
+  border-radius: var(--dt-radius-input);
+  background: var(--dt-brand-softer);
+  color: var(--dt-text);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 660;
+  letter-spacing: 0.6px;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+.hold-talk-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--dt-brand) 45%, var(--dt-line));
+  background: var(--dt-brand-soft);
+}
+
+.hold-talk-btn.is-pressing {
+  border-color: var(--dt-brand);
+  background: var(--dt-brand-soft);
+  color: var(--dt-brand-hover);
+  transform: scale(0.992);
+}
+
+.hold-talk-btn.is-cancel {
+  border-color: var(--dt-danger);
+  background: var(--dt-danger-soft);
+  color: var(--dt-danger-text);
+}
+
+.hold-talk-btn.is-busy {
+  color: var(--dt-brand);
+  background: var(--dt-brand-soft);
+}
+
+.hold-talk-btn:disabled {
+  border-color: var(--dt-line-soft);
+  background: var(--dt-bg);
+  color: var(--dt-text-disabled);
+  cursor: not-allowed;
+}
+
+.hold-talk-icon {
+  flex: 0 0 auto;
+  font-size: 18px;
+}
+
+.hold-talk-btn svg.hold-talk-icon {
+  width: 20px;
+  height: 20px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1210,6 +1371,10 @@ defineExpose({ focus })
     min-height: 52px;
     font-size: 16px;
     line-height: 26px;
+  }
+
+  .hold-talk-btn {
+    font-size: 16px;
   }
 }
 
