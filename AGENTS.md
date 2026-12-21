@@ -488,7 +488,10 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   bootstrap 的 `APIKey` 闭包每次请求现读设置并解密，后台保存后无需重启。
 - **开关给前端**：`GET /c/speech/config`（已登录，始终 200）返回 `{enabled}`；未配置时
   `enabled=false`，C 端不显示麦克风按钮（Composer 仅在 `voiceAvailable` 为真时渲染）；
-  别把未配置做成报错，也别放进匿名的 `/c/auth/config`。
+  别把未配置做成报错，也别放进匿名的 `/c/auth/config`。**语音输入只给触屏设备（手机 / PWA）**：
+  `voiceAvailable = speechEnabled && matchMedia('(pointer: coarse)').matches`，PC 端（主指针 fine）
+  不显示入口、也不发 `/c/speech/config` 请求；不要用窗口宽度（`app.isMobile`）判断——手机横屏会
+  宽于 768、PC 窄窗口会小于 768，两端都会判错。
 - **交互（微信式按住说话，2026-12-21 起）**：输入区有**文字 / 语音两种模式**——工具栏最左的
   麦克风按钮切换（语音模式下变成键盘图标），**语音模式用整块「按住 说话」大按钮替换输入框**
   （`Composer.vue` 的 `voiceMode` + `.hold-talk-btn`，宽 100%、高 52px；发送按钮在语音模式隐藏，
@@ -540,7 +543,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   （`--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`）验证按住说话全流程：
   鼠标/键盘/真实触摸（CDP `Input.dispatchTouchEvent`）按住→松开插入、上滑取消不上传、滑回恢复、
   太短提示、识别中取消、错误复位、WAV 16k 单声道校验与未配置隐藏入口；语音模式还覆盖「输入框被大按钮
-  覆盖 / 发送按钮隐藏 / 转写成功自动切回文字并恢复光标 / 切回文字恢复光标」；以及语音统计页四粒度切换 /
+  覆盖 / 发送按钮隐藏 / 转写成功自动切回文字并恢复光标 / 切回文字恢复光标」；并验证 PC 上下文
+  （非触屏）不显示语音入口、不请求 `/c/speech/config`；以及语音统计页四粒度切换 /
   桶数 / 数值 / CSV 导出。
 
 ### 7.3 小程序 WebSocket
@@ -709,6 +713,7 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 把 C 端「模型选不了」当 bug | 其实是后台给该用户指定了模型（`pinned_model_id>0`），旧界面是灰色禁用下拉框，手机看不到原因 | 后台「用户管理 → 使用的模型」选「跟随平台默认」取消指定；C 端锁定态改成带锁按钮 + 点击 toast 说明 |
 | 语音只做一个小麦克风图标 | 图标太小、找不到「按住说话」；微信用户预期是覆盖输入框的整块按钮 | 工具栏麦克风按钮切换语音模式，输入框被 100% 宽、52px 高的「按住 说话」大按钮替换；成功转写自动切回文字框 |
 | 语音模式仍显示发送按钮 / 输入框 | 两种模式叠在一起、布局奇怪，用户不知道按哪里说话 | 语音模式隐藏 textarea 与发送按钮（停止生成仍保留）；`canSend` 检查 `!voiceMode`；切回时恢复输入框与光标 |
+| 用窗口宽度判断是否显示语音输入 | 手机横屏（>768）语音入口消失、PC 窄窗口又冒出麦克风 | 按主指针判断 `matchMedia('(pointer: coarse)')`：触屏才显示，PC 端不显示也不拉 `/c/speech/config` |
 | `speech.Usage` 不写 `TableName()` | GORM 默认表名是泛化的 `usages`，将来容易与其它模块撞名 | 固定 `speech_usages`；迁移挂在 `bootstrap/database.go` |
 | 语音统计用 UTC 或 SQLite `date(created_at)` 分天 | 北京时间 0–8 点的记录落到前一天/前一月 | 用 `Location`（默认 `time.Local`，容器 TZ=Asia/Shanghai）在 Go 里按本地时间分桶；SQL 多取 48 小时冗余防文本比较漏边界 |
 | 失败 / 取消的语音请求也记入用量 | 与 DeepSeek 计费口径不一致（失败不计费），预计费用虚高 | 只在 `Transcribe` 成功后 `RecordUsage`；失败只报错不记账 |

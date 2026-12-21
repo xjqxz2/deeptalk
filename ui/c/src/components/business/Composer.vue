@@ -64,8 +64,21 @@ const composing = ref(false)
  * 按住说话、上滑取消、松开转成文字插回输入框。录音在浏览器内转 16 kHz WAV
  * → 服务端 DeepSeek ASR 转写 → 插入草稿。
  * 是否显示麦克风由后台是否配置了语音 Key 决定（/c/speech/config）。
+ * 语音输入只给触屏设备（手机 / PWA）：PC 端主指针是鼠标，不显示入口也不拉语音配置。
  */
-const voiceAvailable = ref(false)
+/** 后台是否已配置语音 Key（来自 /c/speech/config）。 */
+const speechEnabled = ref(false)
+/**
+ * 是否触屏设备：按主指针是否为粗略指针判断，而不是窗口宽度。
+ * 手机横屏可能宽于 768、PC 窄窗口小于 768，用宽度判断会把两端都搞反。
+ */
+function detectTouchPrimary(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(pointer: coarse)').matches
+}
+const touchPrimary = ref(detectTouchPrimary())
+/** 语音入口是否可用：触屏设备 + 后台已配置 Key；PC 端恒为 false。 */
+const voiceAvailable = computed(() => speechEnabled.value && touchPrimary.value)
 /**
  * 是否处于语音模式：true 时用整块「按住 说话」大按钮替换输入框（微信式），
  * false 时显示普通文字输入框；转写成功会自动切回文字模式并把文字插回输入框。
@@ -270,11 +283,13 @@ function submit(): void {
 
 /** 读取语音输入开关；未配置 Key 或接口异常时隐藏麦克风（不报错）。 */
 async function loadSpeechConfig(): Promise<void> {
+  // PC 端不需要语音输入：不显示入口，也不发 /c/speech/config 请求
+  if (!touchPrimary.value) return
   try {
     const config = await fetchSpeechConfig()
-    voiceAvailable.value = config.enabled
+    speechEnabled.value = config.enabled
   } catch {
-    voiceAvailable.value = false
+    speechEnabled.value = false
   }
 }
 
