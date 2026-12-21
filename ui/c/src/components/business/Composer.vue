@@ -60,14 +60,32 @@ const draft = ref(props.text)
 const composing = ref(false)
 
 /**
- * 语音输入：麦克风录音 → 浏览器内转 16 kHz WAV → 服务端 DeepSeek ASR 转写 → 插入草稿。
+ * 语音输入：按住麦克风说话（微信式：上滑取消、松开转文字/取消）→ 浏览器内转 16 kHz WAV
+ * → 服务端 DeepSeek ASR 转写 → 插入草稿。
  * 是否显示麦克风由后台是否配置了语音 Key 决定（/c/speech/config）。
  */
 const voiceAvailable = ref(false)
+/** 麦克风按钮引用：按住时做指针捕获，松手/取消时释放。 */
+const voiceButton = ref<HTMLButtonElement | null>(null)
+/** 按住手势进行中（含等待麦克风授权阶段）；用来显示遮罩与禁止发送。 */
+const pressing = ref(false)
+/** 是否已上滑进入取消区：松手取消；下滑回到阈值内恢复转文字。 */
+const cancelArmed = ref(false)
+/** 上滑取消阈值（px）：按住点往上滑超过它进入取消区（微信式「上滑取消」）。 */
+const VOICE_CANCEL_DISTANCE = 60
+/** 录音短于该时长（ms）当作误触，取消且不发出转写请求（避免白烧识别请求）。 */
+const MIN_VOICE_MS = 300
+/** 当前按住来源：pointer（触屏/鼠标）或 key（键盘无障碍）；null 表示未按住。 */
+let pressSource: 'pointer' | 'key' | null = null
+/** 按住起点的屏幕 Y 坐标，用于计算上滑距离。 */
+let pressStartY = 0
+/** 当前按住的指针 ID；多指触摸时只认第一根手指。 */
+let activePointerId: number | null = null
 /** 录音开始时的插入位置与基准草稿；识别回来后草稿没变就插回原光标，变了就按当前光标。 */
 const voiceRange = ref<{ start: number; end: number; base: string } | null>(null)
 const {
   phase: voicePhase,
+  elapsedMs: voiceElapsedMs,
   clock: voiceClock,
   start: startVoice,
   stop: stopVoice,
@@ -76,24 +94,31 @@ const {
   onText: (text) => insertVoiceText(text),
   onError: (voiceMessage) => {
     voiceRange.value = null
+    // 出错时结束按住手势，避免遮罩与 window 监听残留
+    endPress()
+    cancelArmed.value = false
     message.error(voiceMessage)
   },
 })
+
+/** 语音遮罩：按住（含开启麦克风）/ 录音 / 识别中都显示。 */
+const voiceOverlayVisible = computed(() => pressing.value || voicePhase.value !== 'idle')
 
 const canSend = computed(
   () =>
     (props.text.trim().length > 0 || (props.attachments?.length ?? 0) > 0) &&
     !props.uploading &&
     !props.disabled &&
-    // 录音/识别期间不允许发送，避免把半截内容发出去或与转写结果抢输入框
+    // 按住/录音/识别期间不允许发送，避免把半截内容发出去或与转写结果抢输入框
+    !pressing.value &&
     voicePhase.value === 'idle',
 )
 
 /** 麦克风按钮文案：随录音状态变化。 */
 const voiceButtonTitle = computed(() => {
-  if (voicePhase.value === 'recording') return '结束录音并转写'
   if (voicePhase.value === 'transcribing') return '正在识别语音…'
-  return '语音输入：点按开始说话（最多 2 分钟）'
+  if (pressing.value || voicePhase.value === 'recording') return '松开结束并转写，上滑取消'
+  return '按住说话，上滑取消（最多 2 分钟）'
 })
 
 /** 生成中按发送是"插话"，会等这一轮结束再处理。 */
@@ -211,7 +236,7 @@ function onBlur(): void {
 /** 键盘规则：Enter 发送、Shift+Enter 换行、输入法组词中的回车不发送。 */
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Enter') return
-  if (voicePhase.value !== 'idle') return
+  if (voicePhase.value !== 'idle' || pressing.value) return
   if (event.shiftKey) return
   // Safari 会在 compositionend 之后才派发「确认候选」的 keydown（此时 isComposing 已是
   // false），只认 isComposing 会把确认候选的回车拦成发送/换行，所以还要看 keyCode 229。
@@ -238,23 +263,194 @@ async function loadSpeechConfig(): Promise<void> {
 }
 
 /**
- * 点麦克风：空闲时开始录音（先记录光标位置、收起键盘），录音中再点结束并转写。
- * startVoice 必须在点击的调用栈里同步发起，getUserMedia 需要用户手势。
+ * 按住说话（微信式交互）：
+ * - 按下麦克风开始录音（必须在用户手势的调用栈里，getUserMedia 需要手势）；
+ * - 按住期间上滑超过阈值进入取消区（再下滑回来可恢复），松手时在取消区则取消；
+ * - 松手不在取消区则结束录音并转写，文字插回原光标位置；
+ * - 识别中遮罩提供「取消识别」按钮（abort 上传），识别/转写成功后自动收起。
+ * 同时支持键盘：空格/回车按住说话，Esc/↑ 进入取消区，↓ 退出取消区。
  */
-function toggleVoice(): void {
-  if (!voiceAvailable.value) return
-  if (voicePhase.value === 'recording') {
-    stopVoice()
-    return
-  }
-  if (voicePhase.value === 'transcribing') return
+/** 记录按住时的输入框选区，作为转写文本的插入位置基准。 */
+function captureVoiceRange(): void {
   const element = textarea.value
   const start = Math.min(element?.selectionStart ?? draft.value.length, draft.value.length)
   const end = Math.max(start, Math.min(element?.selectionEnd ?? start, draft.value.length))
   voiceRange.value = { start, end, base: draft.value }
+}
+
+/** 移除按住手势挂上的全局监听（仅 pointer 按住时挂过）。 */
+function detachPressListeners(): void {
+  window.removeEventListener('pointermove', onVoicePointerMove)
+  window.removeEventListener('pointerup', onVoicePointerUp)
+  window.removeEventListener('pointercancel', onVoicePointerCancel)
+  window.removeEventListener('blur', onVoiceWindowBlur)
+}
+
+/** 结束一次按住手势：清理监听、指针捕获与按下标志（不决定转写或取消）。 */
+function endPress(): void {
+  detachPressListeners()
+  if (activePointerId !== null) {
+    try {
+      voiceButton.value?.releasePointerCapture?.(activePointerId)
+    } catch {
+      // 指针可能已被浏览器释放或不在捕获中，忽略即可
+    }
+    activePointerId = null
+  }
+  pressing.value = false
+  pressSource = null
+}
+
+/** 开始一次按住：记录插入点、收起键盘、挂全局监听并启动录音。 */
+function beginPress(source: 'pointer' | 'key'): void {
+  if (!voiceAvailable.value || props.disabled || props.uploading || pressing.value) return
+  if (voicePhase.value !== 'idle') return
+  captureVoiceRange()
   // 收音时收起键盘，避免键盘占位与输入法状态干扰；识别完成后再聚焦回来
-  element?.blur()
+  textarea.value?.blur()
+  pressSource = source
+  pressing.value = true
+  cancelArmed.value = false
+  if (source === 'pointer') {
+    window.addEventListener('pointermove', onVoicePointerMove, { passive: false })
+    window.addEventListener('pointerup', onVoicePointerUp)
+    window.addEventListener('pointercancel', onVoicePointerCancel)
+    window.addEventListener('blur', onVoiceWindowBlur)
+  }
   void startVoice()
+}
+
+/** 指针按下麦克风：捕获指针并开始按住录音。 */
+function onVoicePointerDown(event: PointerEvent): void {
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+  if (!voiceAvailable.value || props.disabled || props.uploading || pressing.value || voicePhase.value !== 'idle') return
+  // 阻止后续 mouse 事件、焦点变化与长按菜单；触摸端滚动由 CSS touch-action: none 禁止
+  event.preventDefault()
+  pressStartY = event.clientY
+  activePointerId = event.pointerId
+  try {
+    ;(event.currentTarget as HTMLElement | null)?.setPointerCapture?.(event.pointerId)
+  } catch {
+    // 个别浏览器不支持 pointer capture；window 监听仍能收到移动与松开
+  }
+  beginPress('pointer')
+}
+
+/** 指针移动：上滑超过阈值进入取消区，滑回阈值内恢复可转文字。 */
+function onVoicePointerMove(event: PointerEvent): void {
+  if (pressSource !== 'pointer' || activePointerId === null || event.pointerId !== activePointerId) return
+  const next = pressStartY - event.clientY >= VOICE_CANCEL_DISTANCE
+  if (next !== cancelArmed.value) {
+    cancelArmed.value = next
+    try {
+      navigator.vibrate?.(next ? 15 : 8)
+    } catch {
+      // 不支持震动的浏览器（iOS Safari）忽略即可
+    }
+  }
+  // 进入取消区后阻止页面上滑跟随（触摸端 touch-action: none 已禁止；这里兜底鼠标/旧浏览器）
+  if (next && event.cancelable) event.preventDefault()
+}
+
+/** 指针松开：按当前是否在取消区决定转写或取消。 */
+function onVoicePointerUp(event: PointerEvent): void {
+  if (pressSource !== 'pointer' || activePointerId === null || event.pointerId !== activePointerId) return
+  finishPress()
+}
+
+/** 指针被系统打断（权限弹窗、来电、手势冲突等）：取消，不提交半截录音。 */
+function onVoicePointerCancel(event: PointerEvent): void {
+  if (pressSource !== 'pointer' || activePointerId === null || event.pointerId !== activePointerId) return
+  abortPress()
+}
+
+/** 窗口失焦（按住时切走应用 / 鼠标移出窗口松开）：取消录音，避免麦克风一直开着。 */
+function onVoiceWindowBlur(): void {
+  if (pressing.value) abortPress()
+}
+
+/** 松开手指 / 键盘按键：在取消区则取消；否则结束录音并转写。 */
+function finishPress(): void {
+  const cancelled = cancelArmed.value
+  endPress()
+  cancelArmed.value = false
+  if (cancelled) {
+    voiceRange.value = null
+    cancelVoice()
+    return
+  }
+  releaseVoice()
+}
+
+/** 系统打断 / 失焦：取消本次录音，不产生转写请求。 */
+function abortPress(): void {
+  if (!pressing.value) return
+  endPress()
+  cancelArmed.value = false
+  voiceRange.value = null
+  cancelVoice()
+}
+
+/** 松开：有录音就结束并转写；太短当作误触；等待授权时松手就放弃；识别中不因松手取消。 */
+function releaseVoice(): void {
+  if (voicePhase.value === 'recording') {
+    stopVoice()
+    // stopVoice 会同步把 elapsedMs 更新为本次真实录音时长；过短说明是误触，取消免得白跑一次识别。
+    if (voiceElapsedMs.value < MIN_VOICE_MS) {
+      voiceRange.value = null
+      cancelVoice()
+      message.info('说话时间太短，请按住说话')
+    }
+    return
+  }
+  if (voicePhase.value === 'idle') {
+    // 还在等待麦克风授权就松手了：放弃这次收音（授权随后通过时轨道也会立刻被释放）
+    voiceRange.value = null
+    cancelVoice()
+  }
+  // transcribing：120 秒到点自动结束已进入识别，松手不打断；要取消用遮罩里的「取消识别」
+}
+
+/** 取消当前录音或识别（识别中遮罩的按钮），并清掉待插入位置。 */
+function cancelVoiceNow(): void {
+  voiceRange.value = null
+  endPress()
+  cancelArmed.value = false
+  cancelVoice()
+}
+
+/** 键盘按住说话（无障碍）：空格/回车开始，松开结束；Esc/↑ 取消，↓ 恢复。 */
+function onVoiceKeydown(event: KeyboardEvent): void {
+  if (pressing.value && pressSource === 'key') {
+    if (event.key === 'Escape' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      cancelArmed.value = true
+      return
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      cancelArmed.value = false
+      return
+    }
+  }
+  if (event.key !== ' ' && event.key !== 'Enter') return
+  if (event.repeat || pressing.value) return
+  if (!voiceAvailable.value || props.disabled || props.uploading || voicePhase.value !== 'idle') return
+  event.preventDefault()
+  beginPress('key')
+}
+
+/** 键盘松开：空格/回车结束按住。 */
+function onVoiceKeyup(event: KeyboardEvent): void {
+  if (event.key !== ' ' && event.key !== 'Enter') return
+  if (pressSource !== 'key' || !pressing.value) return
+  event.preventDefault()
+  finishPress()
+}
+
+/** 键盘按住时按钮失焦（Tab 切走等）：取消录音，避免麦克风一直开着。 */
+function onVoiceButtonBlur(): void {
+  if (pressSource === 'key' && pressing.value) abortPress()
 }
 
 /**
@@ -331,6 +527,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onViewportResize)
+  // 卸载时移除按住手势的全局监听（录音/上传由 useVoiceInput 的卸载钩子取消并释放）
+  detachPressListeners()
 })
 
 /**
@@ -415,25 +613,6 @@ defineExpose({ focus })
         multiple
         @change="onFileChange"
       />
-      <!-- 语音输入状态条：录音中显示计时并可点麦克风结束，识别中显示进度并可取消 -->
-      <div
-        v-if="voicePhase !== 'idle'"
-        class="voice-strip"
-        :class="voicePhase"
-        role="status"
-        aria-live="polite"
-      >
-        <template v-if="voicePhase === 'recording'">
-          <span class="voice-dot" aria-hidden="true" />
-          <span class="voice-status">正在聆听 {{ voiceClock }}</span>
-          <span class="voice-tip">点麦克风结束并转写</span>
-        </template>
-        <template v-else>
-          <LoadingOutlined spin />
-          <span class="voice-status">正在识别语音…</span>
-        </template>
-        <button type="button" class="voice-cancel" @click="cancelVoice">取消</button>
-      </div>
       <textarea
         ref="textarea"
         v-model="draft"
@@ -461,16 +640,26 @@ defineExpose({ focus })
             <PaperClipOutlined />
           </button>
           <!-- 语音输入：仅当后台配置了 DeepSeek 语音 Key 时显示（/c/speech/config） -->
+          <!-- 微信式按住说话：指针按下开始，上滑取消，松开转文字；键盘空格/回车同样按住 -->
           <button
             v-if="voiceAvailable"
+            ref="voiceButton"
             class="icon-btn voice-btn"
-            :class="{ 'voice-recording': voicePhase === 'recording', 'voice-transcribing': voicePhase === 'transcribing' }"
+            :class="{
+              'voice-recording': pressing || voicePhase === 'recording',
+              'voice-transcribing': voicePhase === 'transcribing',
+            }"
             type="button"
             :disabled="disabled || uploading || voicePhase === 'transcribing'"
             :title="voiceButtonTitle"
             :aria-label="voiceButtonTitle"
-            :aria-pressed="voicePhase === 'recording'"
-            @click="toggleVoice"
+            :aria-pressed="pressing || voicePhase === 'recording'"
+            @pointerdown="onVoicePointerDown"
+            @keydown="onVoiceKeydown"
+            @keyup="onVoiceKeyup"
+            @blur="onVoiceButtonBlur"
+            @contextmenu.prevent
+            @dragstart.prevent
           >
             <LoadingOutlined v-if="voicePhase === 'transcribing'" spin />
             <svg
@@ -525,6 +714,65 @@ defineExpose({ focus })
       </div>
     </div>
     <p class="disclaimer">内容由 AI 生成，请仔细甄别</p>
+
+    <!-- 按住说话遮罩：录音中显示计时与「松开转文字 / 上滑取消」，识别中显示进度并可取消 -->
+    <Teleport to="body">
+      <div
+        v-if="voiceOverlayVisible"
+        class="voice-overlay"
+        :class="{
+          'is-cancel': cancelArmed,
+          'is-transcribing': voicePhase === 'transcribing',
+        }"
+        role="status"
+        aria-live="polite"
+      >
+        <div class="voice-hud">
+          <template v-if="voicePhase === 'transcribing'">
+            <span class="voice-hud-orb is-busy">
+              <LoadingOutlined spin />
+            </span>
+            <strong class="voice-hud-title">正在识别语音…</strong>
+            <span class="voice-hud-tip">识别完成后文字会插入输入框</span>
+            <button type="button" class="voice-hud-cancel" @click="cancelVoiceNow">取消识别</button>
+          </template>
+          <template v-else-if="voicePhase === 'recording'">
+            <span class="voice-hud-orb" :class="{ 'is-cancel': cancelArmed }">
+              <CloseOutlined v-if="cancelArmed" />
+              <svg
+                v-else
+                viewBox="0 0 24 24"
+                width="26"
+                height="26"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="9" y="3" width="6" height="11" rx="3" />
+                <path d="M5 11a7 7 0 0 0 14 0" />
+                <path d="M12 18v3" />
+              </svg>
+            </span>
+            <strong class="voice-hud-title">{{ cancelArmed ? '松开 取消' : '松开 转文字' }}</strong>
+            <span class="voice-hud-timer">{{ voiceClock }}</span>
+            <span class="voice-hud-tip" :class="{ 'is-cancel': cancelArmed }">
+              <ArrowUpOutlined class="voice-hud-arrow" :class="{ armed: cancelArmed }" />
+              {{ cancelArmed ? '下滑回到录音区可继续' : '上滑取消' }}
+            </span>
+          </template>
+          <template v-else>
+            <span class="voice-hud-orb is-busy">
+              <LoadingOutlined spin />
+            </span>
+            <strong class="voice-hud-title">正在开启麦克风…</strong>
+            <span class="voice-hud-tip">请允许使用麦克风，按住说话</span>
+          </template>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -707,65 +955,161 @@ defineExpose({ focus })
   cursor: not-allowed;
 }
 
-/* 语音输入：录音状态条与麦克风按钮（颜色走主题令牌，深色自动适配） */
-.voice-strip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 8px;
-  padding: 7px 10px;
-  border: 1px solid var(--dt-line);
-  border-radius: 9px;
-  background: var(--dt-brand-softer);
-  color: var(--dt-text-secondary);
-  font-size: 11.6px;
+/* 语音输入：微信式按住说话（上滑取消）遮罩与麦克风按钮（颜色走主题令牌，深色自动适配） */
+.voice-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(16, 24, 40, 0.32);
+  backdrop-filter: blur(2px);
+  pointer-events: none;
 }
 
-.voice-strip.recording {
-  border-color: color-mix(in srgb, var(--dt-danger) 30%, var(--dt-line));
+.voice-hud {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: min(240px, 78vw);
+  padding: 22px 20px 20px;
+  border: 1px solid var(--dt-line);
+  border-radius: 22px;
+  background: var(--dt-surface);
+  color: var(--dt-text);
+  box-shadow: var(--dt-shadow-float);
+  text-align: center;
+  pointer-events: auto;
+  animation: voice-hud-in 0.16s ease-out;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.voice-overlay.is-cancel .voice-hud {
+  border-color: color-mix(in srgb, var(--dt-danger) 45%, var(--dt-line));
   background: var(--dt-danger-soft);
 }
 
-.voice-dot {
-  flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
+.voice-hud-orb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 6px;
   border-radius: 50%;
+  background: var(--dt-brand-soft);
+  color: var(--dt-brand);
+  transition: background 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+
+.voice-hud-orb:not(.is-busy):not(.is-cancel) {
+  animation: voice-orb-pulse 1.5s ease-in-out infinite;
+}
+
+.voice-hud-orb.is-busy {
+  font-size: 22px;
+}
+
+.voice-hud-orb.is-cancel {
   background: var(--dt-danger);
-  animation: voice-pulse 1.1s ease-in-out infinite;
+  color: var(--dt-surface);
+  transform: scale(0.94);
 }
 
-.voice-status {
+.voice-hud-title {
   color: var(--dt-text);
-  font-weight: 600;
-  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 680;
+  line-height: 22px;
+  letter-spacing: 0.2px;
 }
 
-.voice-tip {
-  overflow: hidden;
+.voice-overlay.is-cancel .voice-hud-title {
+  color: var(--dt-danger-text);
+}
+
+.voice-hud-timer {
+  color: var(--dt-text-secondary);
+  font-size: 13px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+}
+
+.voice-overlay.is-cancel .voice-hud-timer {
+  color: var(--dt-danger-text);
+}
+
+.voice-hud-tip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
   color: var(--dt-text-faint);
-  font-size: 10.6px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  font-size: 11.5px;
+  line-height: 16px;
 }
 
-.voice-cancel {
-  flex: 0 0 auto;
-  margin-left: auto;
-  padding: 2px 4px;
-  border: none;
-  background: transparent;
-  color: var(--dt-text-muted);
-  font-size: 11px;
+.voice-hud-tip.is-cancel {
+  color: var(--dt-danger-text);
+}
+
+.voice-hud-arrow {
+  font-size: 10px;
+  transition: transform 0.16s ease;
+}
+
+.voice-hud-arrow.armed {
+  transform: rotate(180deg);
+}
+
+.voice-hud-cancel {
+  margin-top: 10px;
+  padding: 7px 18px;
+  border: 1px solid var(--dt-line);
+  border-radius: 999px;
+  background: var(--dt-surface);
+  color: var(--dt-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
 }
 
-.voice-cancel:hover {
-  color: var(--dt-brand-hover);
+.voice-hud-cancel:hover {
+  border-color: var(--dt-danger);
+  color: var(--dt-danger-text);
+}
+
+@keyframes voice-hud-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes voice-orb-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--dt-brand) 30%, transparent);
+  }
+  60% {
+    box-shadow: 0 0 0 9px transparent;
+  }
 }
 
 .voice-btn {
   color: var(--dt-text-muted);
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .voice-btn:hover:not(:disabled) {
@@ -791,21 +1135,12 @@ defineExpose({ focus })
   display: block;
 }
 
-@keyframes voice-pulse {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.35;
-    transform: scale(0.78);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .voice-dot {
+  .voice-hud,
+  .voice-hud-orb,
+  .voice-hud-arrow {
     animation: none;
+    transition: none;
   }
 }
 

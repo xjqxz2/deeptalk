@@ -239,6 +239,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - 指定模型被删除/停用 → **回退平台默认**继续对话，不能把用户卡死在「模型不存在」。
 - 管理端：`PATCH /b/users/:id/model`（`{model_id}`，0 = 取消），前端在 `UserDetailPanel` 的「使用的模型」下拉，选项来自 `/b/models` 里 `enabled` 的模型。
 - C 端：`GET /c/models` 额外返回 `pinned_model_id`，`ModelSelect` 据此**锁住选择器**并给出 title 说明——服务端本来就忽略用户选择，界面还让点就是「选了没反应」。
+  锁定态不再渲染灰色禁用的下拉框（手机上看起来像坏了、悬停也看不到原因），而是**带锁图标的按钮 + 点击 toast**
+  说明「由管理员指定，去后台『用户管理 → 使用的模型』取消指定」；管理员给用户指定/取消指定都在用户详情面板完成。
 - 写 `pinned_model_id` 用**定向 `Update`**，不要整行 `Save`（会覆盖并发累加中的 `used_tokens`）。
 
 ### 7.2.7.1 内容边界（boundaryPrompt）
@@ -487,14 +489,24 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - **开关给前端**：`GET /c/speech/config`（已登录，始终 200）返回 `{enabled}`；未配置时
   `enabled=false`，C 端不显示麦克风按钮（Composer 仅在 `voiceAvailable` 为真时渲染）；
   别把未配置做成报错，也别放进匿名的 `/c/auth/config`。
-- **交互**：点麦克风先在用户手势调用栈里 `getUserMedia` 并创建/恢复 AudioContext；录音中
-  收起键盘、显示计时（`正在聆听 0:05`）与取消；再点麦克风结束并转写；识别中显示进度、可取消
-  （abort 上传，迟到结果按会话号丢弃）。`canSend` 与 Enter 守卫都要求 `voicePhase === 'idle'`，
-  录音 / 识别中不能发送。识别成功按录音前光标插入（草稿未变时）；草稿变了按当前光标或末尾
-  追加，不覆盖用户新输入；插入后聚焦并把光标放到插入文本末尾。
+- **交互（微信式按住说话，2026-12-21 起）**：**按住麦克风开始录音**（`pointerdown` 里调
+  `voice.start()`，`getUserMedia` 必须在用户手势调用栈里；按钮 `touch-action: none`、禁选中/长按菜单，
+  并 `setPointerCapture` + window 级 `pointermove/pointerup/pointercancel/blur` 监听，手指滑出按钮也能
+  收到事件）。按住期间显示全屏遮罩 HUD：计时（`0:05`）、「松开 转文字」、「↑ 上滑取消」；
+  **上滑 ≥ `VOICE_CANCEL_DISTANCE`(60px) 进入取消区**（HUD 变红、「松开 取消」、「↓ 下滑回到录音区可继续」，
+  支持时轻微震动），滑回阈值内恢复；**松手在取消区 → 取消且不上传**；否则结束录音并转写。
+  等待麦克风授权时松手就放弃本次；`pointercancel`/窗口失焦也取消（不提交半截录音）。
+  录音短于 `MIN_VOICE_MS`(300ms) 当误触：取消并提示「说话时间太短，请按住说话」，不白发识别请求。
+  识别中遮罩显示进度与「取消识别」（abort 上传，迟到结果按会话号丢弃）。键盘无障碍：空格/回车按住说话，
+  Esc/↑ 进入取消区，↓ 恢复。**不要再改回「点一下开始、再点一下结束」**。
+  `canSend` 与 Enter 守卫都要求 `pressing === false && voicePhase === 'idle'`，按住 / 录音 / 识别中不能发送。
+  识别成功按录音前光标插入（草稿未变时）；草稿变了按当前光标或末尾追加，不覆盖用户新输入；
+  插入后聚焦并把光标放到插入文本末尾。
 - **权限与环境**：`getUserMedia` 需要安全上下文（HTTPS / localhost）；iOS PWA 需允许「小橘」
   使用麦克风；权限被拒 / 无麦克风 / 被占用分别给可操作提示；组件卸载自动取消并释放轨道、
-  关闭 AudioContext。iOS 粘贴导致输入法卡死的系统 bug 见 §7.2.13，与语音输入无关。
+  关闭 AudioContext。**首次授权弹窗会打断按住手势（pointercancel）并取消本次录音**，允许后再按住一次即可；
+  不要把权限被拒做成永久禁用按钮（用户改完系统设置刷新即可重试）。iOS 粘贴导致输入法卡死的系统 bug
+  见 §7.2.13，与语音输入无关。
 - **用量记录（`speech_usages`）**：每次**成功**转写由 `Transcribe` 成功后控制器调
   `speech.RecordUsage(ctx, userID, result.DurationMS)` 写一条记录——失败 / 取消 / 无效音频
   **不记**（与上游计费口径一致，避免虚增费用）。表固定名 `speech_usages`（实现
@@ -519,9 +531,10 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   非法粒度 / 未装配 DB；`apis/c/speech_test.go` 覆盖 multipart、错误文案与成功记账 / 失败不记账；
   `apis/b/speech_test.go` 覆盖统计接口与错误映射；`apis/b/settings_test.go` 覆盖语音 Key 加密
   落库、掩码回显、空白不覆盖、与检索 Key 互不影响；Playwright 用 Chromium fake media
-  （`--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`）验证录音→WAV→上传
-  →中间光标插入 / 取消 / 错误 / 未配置隐藏入口全流程，以及语音统计页四粒度切换 / 桶数 /
-  数值 / CSV 导出。
+  （`--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`）验证按住说话全流程：
+  鼠标/键盘/真实触摸（CDP `Input.dispatchTouchEvent`）按住→松开插入、上滑取消不上传、滑回恢复、
+  太短提示、识别中取消、错误复位、WAV 16k 单声道校验与未配置隐藏入口；以及语音统计页四粒度切换 /
+  桶数 / 数值 / CSV 导出。
 
 ### 7.3 小程序 WebSocket
 
@@ -683,6 +696,10 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 浏览器录音直接上传 MediaRecorder 产物 | Safari 是 mp4/aac、Chrome 是 webm/opus，DeepSeek ASR 只收 WAV/Ogg Opus，服务端无 ffmpeg 会直接 400 | 浏览器内 WebAudio 解码 → 16 kHz 单声道 16 位 WAV 再 multipart 上传；服务端二次校验 WAV 头 |
 | 语音 Key 与联网检索 Key 共用/回退 | 两项用途与计费不同，改一个连带影响另一个 | 独立 `speech_deepseek_key`，后台单独配置、掩码回显、加密入库 |
 | 录音/识别中允许发送或 Enter 触发发送 | 半截内容发出去，或与转写结果抢输入框 | `canSend` 与 Enter 守卫都要求 `voicePhase === 'idle'` |
+| 语音按钮用 `@click` 切换「开始/结束」 | 移动端不是按住说话，无法上滑取消（用户明确要微信式） | `pointerdown` 开始、window 级 `pointermove/up/cancel` 判定上滑 60px 取消、松开转文字；键盘空格/回车按住 |
+| 只在按钮上监听 `pointerup` / 不捕获指针 | 手指滑出按钮或遮罩盖住按钮后收不到松开，麦克风一直开着 | `setPointerCapture` + window 监听；`pointercancel` 与窗口 `blur` 也取消；`touch-action:none` 防滚动打断 |
+| 语音遮罩让整个屏幕拦截点击 | 识别中无法取消、或按住时滑动触发页面滚动 | 遮罩容器 `pointer-events: none`、HUD 面板 `auto`；录音期 `touch-action:none`；识别中「取消识别」按钮可点 |
+| 把 C 端「模型选不了」当 bug | 其实是后台给该用户指定了模型（`pinned_model_id>0`），旧界面是灰色禁用下拉框，手机看不到原因 | 后台「用户管理 → 使用的模型」选「跟随平台默认」取消指定；C 端锁定态改成带锁按钮 + 点击 toast 说明 |
 | `speech.Usage` 不写 `TableName()` | GORM 默认表名是泛化的 `usages`，将来容易与其它模块撞名 | 固定 `speech_usages`；迁移挂在 `bootstrap/database.go` |
 | 语音统计用 UTC 或 SQLite `date(created_at)` 分天 | 北京时间 0–8 点的记录落到前一天/前一月 | 用 `Location`（默认 `time.Local`，容器 TZ=Asia/Shanghai）在 Go 里按本地时间分桶；SQL 多取 48 小时冗余防文本比较漏边界 |
 | 失败 / 取消的语音请求也记入用量 | 与 DeepSeek 计费口径不一致（失败不计费），预计费用虚高 | 只在 `Transcribe` 成功后 `RecordUsage`；失败只报错不记账 |
