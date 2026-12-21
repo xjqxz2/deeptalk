@@ -470,7 +470,7 @@ watch(
   }
 
   .composer-dock {
-    padding: 6px calc(12px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom))
+    padding: 6px calc(12px + env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom))
       calc(12px + env(safe-area-inset-left));
   }
 

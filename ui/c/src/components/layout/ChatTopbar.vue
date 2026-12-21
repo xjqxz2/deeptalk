@@ -394,7 +394,16 @@ async function logout(): Promise<void> {
 
 @media (max-width: 640px) {
   .chat-topbar {
-    padding: 0 12px;
+    /* 保留刘海/灵动岛安全区（index.html 是 viewport-fit=cover，之前被 0 12px 覆盖会导致顶栏顶进状态栏） */
+    padding: env(safe-area-inset-top) calc(12px + env(safe-area-inset-right)) 0
+      calc(12px + env(safe-area-inset-left));
+    border-bottom-color: var(--dt-line-soft);
+  }
+
+  .title {
+    max-width: 210px;
+    font-size: 15px;
+    font-weight: 660;
   }
 
   .more-btn {

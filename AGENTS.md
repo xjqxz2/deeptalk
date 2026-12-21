@@ -547,6 +547,31 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   （非触屏）不显示语音入口、不请求 `/c/speech/config`；以及语音统计页四粒度切换 /
   桶数 / 数值 / CSV 导出。
 
+### 7.2.15 手机端 / PWA 布局与输入区（对齐 DeepSeek 手机网页）
+
+- **输入框贴底是默认布局**：`ChatLayout` 是 `100dvh` 的 flex 壳；会话页 `ChatSessionPage` 是
+  `.messages-scroll`（`flex:1; overflow-y:auto`）在上 + `.composer-dock`（`flex:0 0 auto`）贴底，
+  `.chat-content` 必须 `min-height: 0; overflow: hidden`，否则消息区会把输入框顶出屏幕。
+- **空态页（`ChatEmptyPage`）**：`.chat-empty` 是 `height:100%` flex column；`.empty-main`
+  （`flex:1; min-height:0; overflow-y:auto`）承载 `.empty-hero` 并**上下居中**（Logo 56px + 标题 +
+  副标题），`.empty-dock`（`flex:0 0 auto`）放输入框贴底。不要再把输入框和 hero 一起放进滚动流
+  ——那样手机上输入框会悬在屏幕上半部、下方大片空白。底部留白必须带
+  `env(safe-area-inset-bottom)`（`index.html` 是 `viewport-fit=cover`）。
+- **移动端输入区样式（`Composer.vue` `@media (max-width:768px)`）**：对齐 DeepSeek 手机网页的
+  大圆角白卡片——`.composer-box` `border-radius:24px`、柔和阴影（`0 6px 22px rgba(16,24,40,.08)`）、
+  `padding:13px 12px 9px`；`.composer-input` 16px 字号（防 iOS 聚焦放大）；`.icon-btn` 34×34、
+  `.send-btn` 36×36（手机触控别用 30px 小图标）；模型选择器 `@media (max-width:640px)` 宽 116px、
+  高 32px；按住说话大按钮保持 100% 宽、52px 高、圆角 16px。底部 `.disclaimer` 10px 居中。
+- **用户消息气泡**：用浅品牌蓝 `--dt-brand-soft`（不是灰底 `--dt-hover`），圆角 16px、手机端
+  14px 字号——DeepSeek 手机网页的标志性观感；深色模式由同一品牌令牌自动适配。
+- **顶栏（`ChatTopbar.vue`）**：`@media (max-width:640px)` 的 padding 必须保留
+  `env(safe-area-inset-top/right/left)`（之前写成 `padding: 0 12px` 会把刘海/灵动岛安全区清零，
+  顶栏会顶进状态栏）；同时隐藏 `.more-btn`、标题 15px、底边线用 `--dt-line-soft`，保持紧凑。
+- **测试**：Playwright 手机触屏上下文断言空态 `.empty-dock` 底边 == 视口高、`.empty-hero` 中心与
+  `.empty-main` 中心 ±2px、输入卡片 `border-radius:24px` + 有阴影；会话页 `.composer-dock` 贴底、
+  `.messages-scroll` 底边接 dock 顶边、用户气泡 `rgb(238, 242, 255)` / 16px；同时验证语音模式大按钮
+  在新卡片里仍可按住转写；桌面空态与深色模式各截一张检查。
+
 ### 7.3 小程序 WebSocket
 
 `/api/v1/c/ws`，帧格式 `{type, ...}`：`send / stop / interject`。**`ws.send(frame)` 内部已经 `JSON.stringify`，调用方必须传对象，不能传字符串**（否则服务端解析失败直接断连）。
@@ -714,6 +739,10 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 语音只做一个小麦克风图标 | 图标太小、找不到「按住说话」；微信用户预期是覆盖输入框的整块按钮 | 工具栏麦克风按钮切换语音模式，输入框被 100% 宽、52px 高的「按住 说话」大按钮替换；成功转写自动切回文字框 |
 | 语音模式仍显示发送按钮 / 输入框 | 两种模式叠在一起、布局奇怪，用户不知道按哪里说话 | 语音模式隐藏 textarea 与发送按钮（停止生成仍保留）；`canSend` 检查 `!voiceMode`；切回时恢复输入框与光标 |
 | 用窗口宽度判断是否显示语音输入 | 手机横屏（>768）语音入口消失、PC 窄窗口又冒出麦克风 | 按主指针判断 `matchMedia('(pointer: coarse)')`：触屏才显示，PC 端不显示也不拉 `/c/speech/config` |
+| 空态页把输入框跟 Logo 一起放进滚动流 | 手机上输入框悬在屏幕上半部、下方大片空白，不像 DeepSeek 手机网页 | `.chat-empty` flex column：`.empty-main` flex:1 居中 Logo/问候，`.empty-dock` 贴底并留 `safe-area-inset-bottom` |
+| `@media (max-width:640px)` 把顶栏 padding 覆盖成 `0 12px` | 丢掉 `env(safe-area-inset-top)`，PWA 里顶栏顶进刘海/状态栏 | 移动端 padding 保留 `env(safe-area-inset-top/right/left)` |
+| 手机端继续用 30px 小图标与 14px 圆角输入框 | 和 DeepSeek 手机网页相比显得局促、按钮难按 | 移动端输入卡片 24px 圆角 + 柔和阴影，工具按钮 34px、发送 36px，模型选择器 32px 高 |
+| 用户消息气泡用灰底 | 与 DeepSeek 的浅蓝气泡观感不一致 | 用 `--dt-brand-soft` 背景 + 16px 圆角，随主题令牌适配深色 |
 | `speech.Usage` 不写 `TableName()` | GORM 默认表名是泛化的 `usages`，将来容易与其它模块撞名 | 固定 `speech_usages`；迁移挂在 `bootstrap/database.go` |
 | 语音统计用 UTC 或 SQLite `date(created_at)` 分天 | 北京时间 0–8 点的记录落到前一天/前一月 | 用 `Location`（默认 `time.Local`，容器 TZ=Asia/Shanghai）在 Go 里按本地时间分桶；SQL 多取 48 小时冗余防文本比较漏边界 |
 | 失败 / 取消的语音请求也记入用量 | 与 DeepSeek 计费口径不一致（失败不计费），预计费用虚高 | 只在 `Transcribe` 成功后 `RecordUsage`；失败只报错不记账 |

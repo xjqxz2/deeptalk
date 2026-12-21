@@ -1381,25 +1381,77 @@ defineExpose({ focus })
 }
 
 @media (max-width: 768px) {
+  /* 手机端对齐 DeepSeek 手机网页：大圆角输入卡片 + 柔和阴影 + 更大的触控工具按钮 */
+  .composer-box {
+    padding: 13px 12px 9px;
+    border-color: var(--dt-line-soft);
+    border-radius: 24px;
+    box-shadow: 0 6px 22px rgba(16, 24, 40, 0.08);
+  }
+
+  .composer-box:focus-within {
+    border-color: var(--dt-focus-ring);
+    box-shadow: 0 0 0 2px rgba(201, 212, 255, 0.5), 0 8px 24px rgba(16, 24, 40, 0.1);
+  }
+
   /* iOS Safari 在输入框字号小于 16px 时会自动放大页面；保持 16px 避免聚焦后整页变大 */
   .composer-input {
-    min-height: 52px;
+    min-height: 48px;
     font-size: 16px;
     line-height: 26px;
   }
 
-  .hold-talk-btn {
+  .composer-toolbar {
+    gap: 8px;
+    margin-top: 4px;
+  }
+
+  .toolbar-left,
+  .toolbar-right {
+    gap: 4px;
+  }
+
+  .icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    font-size: 17px;
+  }
+
+  .send-btn {
+    width: 36px;
+    height: 36px;
     font-size: 16px;
+  }
+
+  .hold-talk-btn {
+    height: 52px;
+    border-radius: 16px;
+    font-size: 16px;
+  }
+
+  .disclaimer {
+    margin-top: 6px;
+    font-size: 10px;
   }
 }
 
 @media (max-width: 640px) {
-  .composer-box {
-    padding: 12px 12px 10px;
+  .model-select {
+    width: 116px;
   }
 
-  .model-select {
-    width: 126px;
+  /* 模型选择器加大点击区域（原小号下拉只有 24px 高，手指不好点） */
+  .model-select :deep(.ant-select-selector) {
+    height: 32px !important;
+  }
+
+  .model-select :deep(.ant-select-selection-item) {
+    line-height: 32px;
+  }
+
+  .model-select :deep(.ant-select-arrow) {
+    inset-inline-end: 4px;
   }
 }
 </style>

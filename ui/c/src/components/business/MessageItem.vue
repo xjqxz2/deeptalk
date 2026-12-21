@@ -339,9 +339,10 @@ watch(html, () => {
 
 .user-bubble {
   max-width: 78%;
-  padding: 11px 16px;
-  border-radius: 14px;
-  background: var(--dt-hover);
+  padding: 10px 15px;
+  border-radius: 16px;
+  /* 对齐 DeepSeek：用户消息用浅品牌蓝气泡，而不是灰底（深色下走同一品牌令牌） */
+  background: var(--dt-brand-soft);
   color: var(--dt-text);
   font-size: 13.4px;
   line-height: 23px;
@@ -596,6 +597,9 @@ watch(html, () => {
 
   .user-bubble {
     max-width: 88%;
+    padding: 10px 14px;
+    font-size: 14px;
+    line-height: 24px;
   }
 
   .message-actions {

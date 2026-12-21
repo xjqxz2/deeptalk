@@ -65,14 +65,19 @@ onMounted(() => {
     @dragleave="dropHandlers.dragleave"
     @drop="dropHandlers.drop"
   >
-    <div class="empty-scroll">
+    <!-- 品牌问候占满输入区以上的剩余高度并上下居中（手机端对齐 DeepSeek 手机网页） -->
+    <div class="empty-main">
       <div class="empty-hero dt-fade-up">
         <div class="hero-mark">
-          <BrandMark :size="52" :radius="15" />
+          <BrandMark :size="56" :radius="17" />
         </div>
         <h1>我是 小橘，很高兴见到你！</h1>
+        <p class="empty-sub">随时提问，也可以把图片、文档交给小橘读</p>
       </div>
+    </div>
 
+    <!-- 输入区固定在底部（手机端像 DeepSeek 手机网页那样贴底，带安全区留白） -->
+    <div class="empty-dock">
       <div class="empty-composer">
         <Composer
           v-model:text="prompt"
@@ -138,18 +143,22 @@ onMounted(() => {
 }
 
 .chat-empty {
-  height: 100%;
-  overflow-y: auto;
-}
-
-.empty-scroll {
+  position: relative;
   display: flex;
   flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.empty-main {
+  display: flex;
+  flex: 1 1 auto;
   align-items: center;
   justify-content: center;
-  gap: 42px;
-  min-height: 100%;
-  padding: 48px 40px calc(112px + env(safe-area-inset-bottom));
+  min-height: 0;
+  width: 100%;
+  padding: 32px 24px 12px;
+  overflow-y: auto;
 }
 
 .empty-hero {
@@ -162,7 +171,7 @@ onMounted(() => {
 
 .hero-mark {
   display: inline-flex;
-  margin-bottom: 24px;
+  margin-bottom: 20px;
 }
 
 .empty-hero h1 {
@@ -175,26 +184,48 @@ onMounted(() => {
   text-align: center;
 }
 
+.empty-sub {
+  margin: 10px 0 0;
+  color: var(--dt-text-faint);
+  font-size: 12.6px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.empty-dock {
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 16px 24px calc(28px + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, var(--dt-surface) 22%);
+}
+
 .empty-composer {
   width: 100%;
   max-width: var(--dt-composer-max, 752px);
+  margin: 0 auto;
 }
 
-@media (max-width: 900px) {
-  .empty-scroll {
-    justify-content: flex-start;
-    padding: 40px 24px calc(24px + env(safe-area-inset-bottom));
-    gap: 30px;
-  }
-}
-
-@media (max-width: 600px) {
-  .empty-scroll {
-    padding: 28px 16px calc(16px + env(safe-area-inset-bottom));
+@media (max-width: 768px) {
+  .empty-main {
+    padding: 20px calc(20px + env(safe-area-inset-right)) 16px calc(20px + env(safe-area-inset-left));
   }
 
   .empty-hero h1 {
     font-size: 24px;
+  }
+
+  .empty-sub {
+    margin-top: 8px;
+    font-size: 12px;
+  }
+
+  .hero-mark {
+    margin-bottom: 16px;
+  }
+
+  .empty-dock {
+    padding: 8px calc(12px + env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom))
+      calc(12px + env(safe-area-inset-left));
   }
 }
 </style>
