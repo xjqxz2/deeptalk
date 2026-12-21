@@ -24,6 +24,7 @@ import (
 	"deeptalk/internal/push"
 	"deeptalk/internal/schedule"
 	"deeptalk/internal/setting"
+	"deeptalk/internal/speech"
 	"deeptalk/internal/store"
 	"deeptalk/internal/user"
 
@@ -91,6 +92,7 @@ func (a *App) startDatabase(ctx context.Context) error {
 		{"deepapps", deepapps.MigrateAlias},
 		{"push", push.Migrate},
 		{"memory", memory.Migrate},
+		{"speech", speech.Migrate},
 	}
 	for _, migration := range migrations {
 		if err := migration.fn(db); err != nil {

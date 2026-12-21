@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,6 +18,9 @@ import (
 	"deeptalk/internal/speech"
 
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 // testEnvelope 是控制器测试用的统一信封投影。
@@ -302,5 +306,69 @@ func TestSpeechTranscribeFailures(t *testing.T) {
 				t.Fatalf("msg = %q, want contains %q", env.Msg, tc.wantMsgSub)
 			}
 		})
+	}
+}
+
+// newSpeechUsageDB 创建带语音用量表的临时 SQLite，用于验证转写成功后记账。
+func newSpeechUsageDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	dsn := filepath.Join(t.TempDir(), "speech-usage.db") + "?_pragma=busy_timeout(5000)"
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if err := speech.Migrate(db); err != nil {
+		t.Fatalf("migrate speech: %v", err)
+	}
+	return db
+}
+
+// TestSpeechTranscribeRecordsUsage 校验成功转写会记录语音时长，失败请求不记账。
+func TestSpeechTranscribeRecordsUsage(t *testing.T) {
+	db := newSpeechUsageDB(t)
+	okSrv := newFakeSpeechASR(t, http.StatusOK, "记账测试")
+	svc := speech.NewService(speech.Config{
+		APIKey:  func(context.Context) string { return "voice-key" },
+		BaseURL: okSrv.URL,
+		DB:      db,
+	})
+	router := newSpeechTestRouter(svc)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, newMultipartSpeechRequest(t, "speech.wav", testWAV(1600), "audio/wav"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("success status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var rows []speech.Usage
+	if err := db.Order("id ASC").Find(&rows).Error; err != nil {
+		t.Fatalf("query usage: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("usage rows = %d, want 1", len(rows))
+	}
+	// fake 上游固定返回 duration_ms=1500 → 计费秒数向上取整 2 秒。
+	if rows[0].DurationMS != 1500 || rows[0].BillableSeconds != 2 {
+		t.Fatalf("usage row = %+v, want duration_ms=1500 billable=2", rows[0])
+	}
+
+	// 上游失败（429）：用户拿到错误提示，且不产生用量记录。
+	busySrv := newFakeSpeechASR(t, http.StatusTooManyRequests, "")
+	failSvc := speech.NewService(speech.Config{
+		APIKey:  func(context.Context) string { return "voice-key" },
+		BaseURL: busySrv.URL,
+		DB:      db,
+	})
+	failRouter := newSpeechTestRouter(failSvc)
+	failRec := httptest.NewRecorder()
+	failRouter.ServeHTTP(failRec, newMultipartSpeechRequest(t, "speech.wav", testWAV(1600), "audio/wav"))
+	if failRec.Code != http.StatusBadGateway {
+		t.Fatalf("busy status = %d, want 502", failRec.Code)
+	}
+	var afterFail []speech.Usage
+	if err := db.Find(&afterFail).Error; err != nil {
+		t.Fatalf("query usage after failure: %v", err)
+	}
+	if len(afterFail) != 1 {
+		t.Fatalf("usage rows after failure = %d, want 1 (failed call must not be recorded)", len(afterFail))
 	}
 }

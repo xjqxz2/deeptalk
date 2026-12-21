@@ -106,6 +106,7 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 	billingController := b.NewBillingController(deps.Billing)
 	userController := b.NewUserController(deps.Users, deps.Chats, deps.Audits, deps.Billing, deps.Providers)
 	settingsController := b.NewSettingsController(deps.Settings, deps.Providers, deps.Audits, cfg.DBPath, cfg.SecuritySecret)
+	speechStatsController := b.NewSpeechStatsController(deps.Speech)
 
 	api := router.Group("/api/v1")
 
@@ -232,6 +233,7 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 		bGroup.GET("/overview", overviewController.Overview)
 		bGroup.GET("/audit-logs", overviewController.AuditLogs)
 		bGroup.GET("/usage", usageController.Usage)
+		bGroup.GET("/speech/stats", speechStatsController.Stats)
 
 		bGroup.GET("/plans", billingController.List)
 		bGroup.PUT("/plans/:id", billingController.Update)

@@ -115,6 +115,7 @@ func (a *App) startHTTP(ctx context.Context) error {
 			return key
 		},
 		Logger: a.Log,
+		DB:     a.DB,
 	})
 	// 小程序端内容安全：只对 X-Client=mp-weixin 的请求生效
 	checker := compliance.New(compliance.Config{

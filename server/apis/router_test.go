@@ -120,3 +120,14 @@ func TestReplyEndpointsRequireAuth(t *testing.T) {
 		t.Fatal("public share endpoint must not require auth")
 	}
 }
+
+// TestSpeechStatsRequiresAuth 锁定语音统计接口必须管理员登录态，未登录直接 401。
+func TestSpeechStatsRequiresAuth(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := NewRouter(Config{Env: "test", Auth: middleware.Config{CookieName: "dt_session"}}, Deps{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/b/speech/stats", nil))
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", recorder.Code)
+	}
+}

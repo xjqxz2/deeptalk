@@ -7,6 +7,7 @@ import type { RouteRecordRaw } from 'vue-router'
 import {
   ApiOutlined,
   AppstoreOutlined,
+  AudioOutlined,
   BarChartOutlined,
   BulbOutlined,
   SettingOutlined,
@@ -68,6 +69,12 @@ export const appRoutes: RouteRecordRaw[] = [
         name: 'usage',
         component: () => import('@/pages/usage/UsagePage.vue'),
         meta: { title: '用量统计', menu: true, icon: BarChartOutlined },
+      },
+      {
+        path: 'speech-stats',
+        name: 'speech-stats',
+        component: () => import('@/pages/speech/SpeechStatsPage.vue'),
+        meta: { title: '语音统计', menu: true, icon: AudioOutlined },
       },
       {
         path: 'settings',

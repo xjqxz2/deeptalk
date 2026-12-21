@@ -495,11 +495,33 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - **权限与环境**：`getUserMedia` 需要安全上下文（HTTPS / localhost）；iOS PWA 需允许「小橘」
   使用麦克风；权限被拒 / 无麦克风 / 被占用分别给可操作提示；组件卸载自动取消并释放轨道、
   关闭 AudioContext。iOS 粘贴导致输入法卡死的系统 bug 见 §7.2.13，与语音输入无关。
+- **用量记录（`speech_usages`）**：每次**成功**转写由 `Transcribe` 成功后控制器调
+  `speech.RecordUsage(ctx, userID, result.DurationMS)` 写一条记录——失败 / 取消 / 无效音频
+  **不记**（与上游计费口径一致，避免虚增费用）。表固定名 `speech_usages`（实现
+  `TableName()`，不写会变成泛化的 `usages`）；字段 `user_id` / `duration_ms` /
+  `billable_seconds` / `created_at`，迁移在 `bootstrap/database.go` 的 `speech.Migrate`。
+  `billable_seconds = ceil(duration_ms/1000)`（不足 1 秒按 1 秒，DeepSeek 计费口径），
+  `duration_ms` 优先用上游返回的 `duration_ms`。记账失败只记日志，不能让用户拿不到文字。
+- **统计接口与图表**：`GET /api/v1/b/speech/stats?granularity=hour|day|month|year`（管理后台；
+  留空默认 hour）。窗口固定：每时 = 最近 24 小时（24 桶，含当前小时）、每天 = 最近 30 天
+  （30 桶，含今天）、每月 = 最近 12 个月（12 桶，含本月）、每年 = 最近 5 年（5 桶，含今年）；
+  空桶补零、`key`（完整时间）与 `label`（短标签）都由后端给，`totals` 后端统一算好，
+  前端不要自己再按桶求和。管理后台页面 `/admin/speech-stats`「语音统计」（`ui/b/src/pages/speech/
+  SpeechStatsPage.vue`，路由在 `ui/b/config/routes.ts`）：4 个 StatCard + 柱状图 + 明细表 +
+  CSV 导出；预计费用按 DeepSeek 限时价 0.39 元/小时由计费秒数估算，**只是展示，不是计费**。
+- **分桶必须按本地时区在 Go 里做**：`Location` 默认 `time.Local`（容器 `TZ=Asia/Shanghai`），
+  记录时间先 `.In(loc)` 再按 `2006-01-02 15:00` / `2006-01-02` / `2006-01` / `2006` 分桶；
+  **不能用 UTC 或 SQLite `date(created_at)`**（北京时间 0–8 点会落错天）。SQL 取数用
+  `created_at >= start` 时多取 48 小时冗余，避免带时区偏移的文本比较漏掉边界行；窗口外
+  由 Go 的桶键映射自然丢弃。
 - **测试**：`internal/speech` 覆盖 WAV 校验边界、Ogg 透传、上游状态码 / 超时 / 未配置；
-  `apis/c/speech_test.go` 覆盖 multipart 与错误文案；`apis/b/settings_test.go` 覆盖语音 Key
-  加密落库、掩码回显、空白不覆盖、与检索 Key 互不影响；Playwright 用 Chromium fake media
+  `service_test.go` 的配套 `stats_test.go` 覆盖计费秒数进位、四粒度窗口 / 边界 / 时区 / 多用户 /
+  非法粒度 / 未装配 DB；`apis/c/speech_test.go` 覆盖 multipart、错误文案与成功记账 / 失败不记账；
+  `apis/b/speech_test.go` 覆盖统计接口与错误映射；`apis/b/settings_test.go` 覆盖语音 Key 加密
+  落库、掩码回显、空白不覆盖、与检索 Key 互不影响；Playwright 用 Chromium fake media
   （`--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`）验证录音→WAV→上传
-  →中间光标插入 / 取消 / 错误 / 未配置隐藏入口全流程。
+  →中间光标插入 / 取消 / 错误 / 未配置隐藏入口全流程，以及语音统计页四粒度切换 / 桶数 /
+  数值 / CSV 导出。
 
 ### 7.3 小程序 WebSocket
 
@@ -661,6 +683,10 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | 浏览器录音直接上传 MediaRecorder 产物 | Safari 是 mp4/aac、Chrome 是 webm/opus，DeepSeek ASR 只收 WAV/Ogg Opus，服务端无 ffmpeg 会直接 400 | 浏览器内 WebAudio 解码 → 16 kHz 单声道 16 位 WAV 再 multipart 上传；服务端二次校验 WAV 头 |
 | 语音 Key 与联网检索 Key 共用/回退 | 两项用途与计费不同，改一个连带影响另一个 | 独立 `speech_deepseek_key`，后台单独配置、掩码回显、加密入库 |
 | 录音/识别中允许发送或 Enter 触发发送 | 半截内容发出去，或与转写结果抢输入框 | `canSend` 与 Enter 守卫都要求 `voicePhase === 'idle'` |
+| `speech.Usage` 不写 `TableName()` | GORM 默认表名是泛化的 `usages`，将来容易与其它模块撞名 | 固定 `speech_usages`；迁移挂在 `bootstrap/database.go` |
+| 语音统计用 UTC 或 SQLite `date(created_at)` 分天 | 北京时间 0–8 点的记录落到前一天/前一月 | 用 `Location`（默认 `time.Local`，容器 TZ=Asia/Shanghai）在 Go 里按本地时间分桶；SQL 多取 48 小时冗余防文本比较漏边界 |
+| 失败 / 取消的语音请求也记入用量 | 与 DeepSeek 计费口径不一致（失败不计费），预计费用虚高 | 只在 `Transcribe` 成功后 `RecordUsage`；失败只报错不记账 |
+| 语音统计页面自己用桶加总或空桶不补零 | 图表与合计口径不一致、没数据的时段看起来缺失 | 后端补零并返回 `totals`，前端只展示与换算费用 |
 | nginx 给应用响应 `add_header Access-Control-Allow-Origin` | 网关自己也发一份，两个 ACAO 浏览器直接判 CORS 失败（`200` 但 `CORS error`） | 先 `proxy_hide_header Access-Control-Allow-Origin;` 屏蔽上游的，再 add_header，保证只有一份 |
 | 沙箱 iframe 里应用发 POST/PUT/DELETE 全部失败 | opaque origin 会先发 OPTIONS 预检，deepapps 网关对 OPTIONS 回 **501**，请求卡在预检 | nginx 的 `/apps/` 里直接应答 OPTIONS（204 + CORS 头），并给真实响应加 `add_header Access-Control-Allow-Origin '*' always`（`always` 不能省，否则 4xx 响应没有该头） |
 | 应用面板常驻挂载（不写 `v-if`） | 关闭时也白占 480px，顶栏按钮被挤到中间 | `v-if="appPanel.open"` 才渲染 |

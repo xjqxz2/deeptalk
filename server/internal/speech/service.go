@@ -26,6 +26,8 @@ import (
 	"net/textproto"
 	"strings"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // 与 DeepSeek ASR 文档一致的输入限制。
@@ -45,6 +47,14 @@ const (
 	asrPath = "/v1/tools/asr"
 	// maxResponseBytes 是上游响应体读取上限，正常响应只有一小段 JSON。
 	maxResponseBytes = 1 << 20
+)
+
+// 统计粒度：后台「语音统计」的四种时间维度。
+const (
+	GranularityHour  = "hour"  // 每时：最近 24 小时，按小时
+	GranularityDay   = "day"   // 每天：最近 30 天，按自然日
+	GranularityMonth = "month" // 每月：最近 12 个月，按自然月
+	GranularityYear  = "year"  // 每年：最近 5 年，按自然年
 )
 
 // 哨兵错误：控制器按 errors.Is 映射成统一信封的错误码与中文提示。
@@ -69,6 +79,10 @@ var (
 	ErrBusy = errors.New("speech: upstream busy")
 	// ErrUpstream 表示其它上游调用失败（网络错误、5xx、响应不可解析等）。
 	ErrUpstream = errors.New("speech: upstream failure")
+	// ErrInvalidGranularity 表示统计粒度不是 hour / day / month / year。
+	ErrInvalidGranularity = errors.New("speech: invalid stats granularity")
+	// ErrUsageUnavailable 表示语音用量存储未初始化（DB 为 nil，仅测试或未装配时出现）。
+	ErrUsageUnavailable = errors.New("speech: usage store is unavailable")
 )
 
 // Result 是一次语音识别的结果。
@@ -91,6 +105,14 @@ type Config struct {
 	Client *http.Client
 	// Logger 记录识别成功时长与上游错误（只记元信息，不记转写文本）。
 	Logger *slog.Logger
+	// DB 用于记录每次成功语音转写的时长并支撑后台统计；nil 时 RecordUsage 不落库，
+	// Stats 返回 ErrUsageUnavailable（纯转写单测可省略）。
+	DB *gorm.DB
+	// Location 是统计分桶使用的时区；nil 时用 time.Local（生产容器 TZ=Asia/Shanghai）。
+	// 统计按本地自然时间划分小时/天/月/年，不能用 UTC，否则凌晨 0–8 点会落错天。
+	Location *time.Location
+	// Now 便于测试注入当前时间；nil 时用 time.Now。
+	Now func() time.Time
 }
 
 // Service 提供语音识别能力。
@@ -124,6 +146,187 @@ func (s *Service) apiKey(ctx context.Context) string {
 // Enabled 返回当前是否已配置语音 Key（后台保存后立即反映）。
 func (s *Service) Enabled(ctx context.Context) bool {
 	return s != nil && s.apiKey(ctx) != ""
+}
+
+// now 返回当前时间（测试可注入固定时间）。
+func (s *Service) now() time.Time {
+	if s != nil && s.cfg.Now != nil {
+		return s.cfg.Now()
+	}
+	return time.Now()
+}
+
+// location 返回统计分桶时区；未配置时用进程本地时区。
+func (s *Service) location() *time.Location {
+	if s != nil && s.cfg.Location != nil {
+		return s.cfg.Location
+	}
+	return time.Local
+}
+
+// RecordUsage 记录一次成功语音转写的音频时长。
+//
+// 只写本地用量表，不影响用户拿到转写结果：写入失败由调用方记日志即可。
+// BillableSeconds 与 DeepSeek ASR 计费口径一致：向上取整到秒，不足 1 秒按 1 秒。
+func (s *Service) RecordUsage(ctx context.Context, userID uint, durationMS int) error {
+	if s == nil || s.cfg.DB == nil || durationMS <= 0 {
+		return nil
+	}
+	billable := (durationMS + 999) / 1000
+	if billable < 1 {
+		billable = 1
+	}
+	return dalCreateUsage(ctx, s.cfg.DB, &Usage{
+		UserID:          userID,
+		DurationMS:      durationMS,
+		BillableSeconds: billable,
+		CreatedAt:       s.now(),
+	})
+}
+
+// UsageBucket 是某个时间桶内的语音用量汇总。
+type UsageBucket struct {
+	Key             string // 桶键：小时 YYYY-MM-DD HH:00 / 天 YYYY-MM-DD / 月 YYYY-MM / 年 YYYY
+	Label           string // 图表横轴短标签：HH:00 / MM-DD / YYYY-MM / YYYY
+	Count           int64  // 成功转写次数
+	DurationMS      int64  // 音频总时长（毫秒）
+	BillableSeconds int64  // 计费总秒数（逐条向上取整到秒后求和）
+}
+
+// UsageTotals 是统计窗口内的语音用量合计。
+type UsageTotals struct {
+	Count           int64 // 成功转写次数
+	DurationMS      int64 // 音频总时长（毫秒）
+	BillableSeconds int64 // 计费总秒数
+}
+
+// UsageStats 是后台语音统计结果。
+type UsageStats struct {
+	Granularity string        // 统计粒度
+	Buckets     []UsageBucket // 按时间升序、没有数据的桶补零
+	Totals      UsageTotals   // 窗口内合计
+}
+
+// statsWindow 是统计窗口的桶定义（升序），由粒度与当前时间决定。
+type statsWindow struct {
+	keys   []string  // 每个桶的键，用于匹配记录
+	labels []string  // 每个桶的短标签
+	start  time.Time // 窗口起点（含，本地时区）
+}
+
+// buildStatsWindow 按粒度生成窗口：每时 24 桶（最近 24 小时）、每天 30 桶（最近 30 天）、
+// 每月 12 桶（最近 12 个月）、每年 5 桶（最近 5 年）；都包含当前所在区间，且无数据的桶补零。
+func buildStatsWindow(granularity string, now time.Time, loc *time.Location) (statsWindow, error) {
+	now = now.In(loc)
+	switch granularity {
+	case GranularityHour:
+		// 最近 24 小时：从当前整点往前推 23 小时，含当前小时。
+		base := time.Date(now.Year(), now.Month(), now.Day(), now.Hour(), 0, 0, 0, loc)
+		start := base.Add(-23 * time.Hour)
+		w := statsWindow{start: start, keys: make([]string, 0, 24), labels: make([]string, 0, 24)}
+		for i := 0; i < 24; i++ {
+			t := start.Add(time.Duration(i) * time.Hour)
+			w.keys = append(w.keys, t.Format("2006-01-02 15:00"))
+			w.labels = append(w.labels, t.Format("15:04"))
+		}
+		return w, nil
+	case GranularityDay:
+		// 最近 30 天：含今天，从 29 天前的 0 点开始。
+		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+		start := today.AddDate(0, 0, -29)
+		w := statsWindow{start: start, keys: make([]string, 0, 30), labels: make([]string, 0, 30)}
+		for i := 0; i < 30; i++ {
+			t := start.AddDate(0, 0, i)
+			w.keys = append(w.keys, t.Format("2006-01-02"))
+			w.labels = append(w.labels, t.Format("01-02"))
+		}
+		return w, nil
+	case GranularityMonth:
+		// 最近 12 个月：含本月，从 11 个月前的 1 号开始。
+		start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc).AddDate(0, -11, 0)
+		w := statsWindow{start: start, keys: make([]string, 0, 12), labels: make([]string, 0, 12)}
+		for i := 0; i < 12; i++ {
+			t := start.AddDate(0, i, 0)
+			key := t.Format("2006-01")
+			w.keys = append(w.keys, key)
+			w.labels = append(w.labels, key)
+		}
+		return w, nil
+	case GranularityYear:
+		// 最近 5 年：含今年，从 4 年前的 1 月 1 日开始。
+		start := time.Date(now.Year()-4, time.January, 1, 0, 0, 0, 0, loc)
+		w := statsWindow{start: start, keys: make([]string, 0, 5), labels: make([]string, 0, 5)}
+		for i := 0; i < 5; i++ {
+			t := start.AddDate(i, 0, 0)
+			key := t.Format("2006")
+			w.keys = append(w.keys, key)
+			w.labels = append(w.labels, key)
+		}
+		return w, nil
+	default:
+		return statsWindow{}, ErrInvalidGranularity
+	}
+}
+
+// bucketKeyFor 把一条记录的时间按粒度映射到桶键；与 buildStatsWindow 的键格式必须一致。
+func bucketKeyFor(granularity string, t time.Time) string {
+	switch granularity {
+	case GranularityHour:
+		return t.Format("2006-01-02 15:00")
+	case GranularityDay:
+		return t.Format("2006-01-02")
+	case GranularityMonth:
+		return t.Format("2006-01")
+	case GranularityYear:
+		return t.Format("2006")
+	default:
+		return ""
+	}
+}
+
+// Stats 按粒度统计语音用量，返回补零后的时间序列与窗口合计。
+//
+// 时区：按 Location（默认进程本地时区，容器 TZ=Asia/Shanghai）划分自然小时/天/月/年，
+// 不能用 UTC，否则北京时间 0–8 点的记录会落到前一天/前一月。
+func (s *Service) Stats(ctx context.Context, granularity string) (UsageStats, error) {
+	if s == nil || s.cfg.DB == nil {
+		return UsageStats{}, ErrUsageUnavailable
+	}
+	loc := s.location()
+	window, err := buildStatsWindow(granularity, s.now(), loc)
+	if err != nil {
+		return UsageStats{}, err
+	}
+	// 多取 48 小时冗余：SQLite 按文本比较带时区偏移的时间，边界可能漏行；
+	// 真正的窗口归属交给 Go 按本地时区分桶（窗口外/未来时间不会命中桶键，自动忽略）。
+	rows, err := dalListUsageSince(ctx, s.cfg.DB, window.start.Add(-48*time.Hour))
+	if err != nil {
+		return UsageStats{}, fmt.Errorf("speech: list usage: %w", err)
+	}
+	index := make(map[string]int, len(window.keys))
+	for i, key := range window.keys {
+		index[key] = i
+	}
+	buckets := make([]UsageBucket, len(window.keys))
+	for i := range window.keys {
+		buckets[i] = UsageBucket{Key: window.keys[i], Label: window.labels[i]}
+	}
+	for _, row := range rows {
+		idx, ok := index[bucketKeyFor(granularity, row.CreatedAt.In(loc))]
+		if !ok {
+			continue
+		}
+		buckets[idx].Count++
+		buckets[idx].DurationMS += int64(row.DurationMS)
+		buckets[idx].BillableSeconds += int64(row.BillableSeconds)
+	}
+	var totals UsageTotals
+	for i := range buckets {
+		totals.Count += buckets[i].Count
+		totals.DurationMS += buckets[i].DurationMS
+		totals.BillableSeconds += buckets[i].BillableSeconds
+	}
+	return UsageStats{Granularity: granularity, Buckets: buckets, Totals: totals}, nil
 }
 
 // audioInfo 是从音频内容中识别出的格式信息，用于选择上传给上游的 MIME 与文件名。

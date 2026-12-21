@@ -10,6 +10,8 @@ import type {
   ProviderPayload,
   Routing,
   SettingsInfo,
+  SpeechStats,
+  SpeechStatsGranularity,
   TestResult,
   UsageTimeline,
   User,
@@ -230,6 +232,11 @@ export function updateSettings(payload: {
 /** 用量时间序列。 */
 export function fetchUsageTimeline(days: number): Promise<UsageTimeline> {
   return get<UsageTimeline>('/b/usage', { days })
+}
+
+/** 语音用量统计：按每时 / 每天 / 每月 / 每年返回时间序列与窗口合计。 */
+export function fetchSpeechStats(granularity: SpeechStatsGranularity): Promise<SpeechStats> {
+  return get<SpeechStats>('/b/speech/stats', { granularity })
 }
 
 /** 小橘记忆：统计卡数据。 */

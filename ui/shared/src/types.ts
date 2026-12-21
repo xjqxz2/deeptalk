@@ -351,6 +351,38 @@ export interface UsageTimeline {
   totals: { tokens: number; messages: number }
 }
 
+/** 语音用量统计粒度：每时 / 每天 / 每月 / 每年。 */
+export type SpeechStatsGranularity = 'hour' | 'day' | 'month' | 'year'
+
+/** 语音用量统计里的一个时间桶。 */
+export interface SpeechUsageBucket {
+  /** 桶标识（完整时间）：小时 YYYY-MM-DD HH:00、天 YYYY-MM-DD、月 YYYY-MM、年 YYYY */
+  key: string
+  /** 图表横轴短标签：HH:00、MM-DD、YYYY-MM、YYYY */
+  label: string
+  /** 成功转写次数 */
+  count: number
+  /** 音频实际时长合计（毫秒） */
+  duration_ms: number
+  /** 计费秒数合计（逐条向上取整到秒后求和） */
+  billable_seconds: number
+}
+
+/** 语音用量统计的窗口合计。 */
+export interface SpeechUsageTotals {
+  count: number
+  duration_ms: number
+  billable_seconds: number
+}
+
+/** 后台语音统计响应（GET /b/speech/stats）。 */
+export interface SpeechStats {
+  granularity: SpeechStatsGranularity
+  /** 按时间升序、无数据的桶已补零 */
+  buckets: SpeechUsageBucket[]
+  totals: SpeechUsageTotals
+}
+
 /** 连接测试结果。 */
 export interface TestResult {
   ok: boolean

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 
+	"deeptalk/apis/middleware"
 	"deeptalk/apis/responses"
 	"deeptalk/internal/speech"
 
@@ -73,6 +74,14 @@ func (h *SpeechController) Transcribe(c *gin.Context) {
 	if err != nil {
 		h.failTranscribe(c, err)
 		return
+	}
+	// 成功转写才记语音时长（上游计费口径）；记账失败只记日志，不能让用户拿不到文字。
+	userID := uint(0)
+	if current := middleware.CurrentUser(c); current != nil {
+		userID = current.ID
+	}
+	if recordErr := h.speech.RecordUsage(c.Request.Context(), userID, result.DurationMS); recordErr != nil {
+		_ = c.Error(recordErr)
 	}
 	responses.OK(c, responses.NewSpeechTranscribeResponse(result))
 }
