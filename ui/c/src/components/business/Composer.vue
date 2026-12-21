@@ -1438,7 +1438,8 @@ defineExpose({ focus })
 
 @media (max-width: 640px) {
   .model-select {
-    width: 116px;
+    /* 留够宽度显示模型名（116px 只剩 "Deepseek-..."）；工具栏左右合计仍有余量 */
+    width: 138px;
   }
 
   /* 模型选择器加大点击区域（原小号下拉只有 24px 高，手指不好点） */
@@ -1452,6 +1453,23 @@ defineExpose({ focus })
 
   .model-select :deep(.ant-select-arrow) {
     inset-inline-end: 4px;
+  }
+}
+
+@media (max-width: 360px) {
+  /* 小屏手机（320–360px）收紧工具栏，避免模型选择器把发送按钮挤出去 */
+  .model-select {
+    width: 110px;
+  }
+
+  .icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .toolbar-left,
+  .toolbar-right {
+    gap: 2px;
   }
 }
 </style>
