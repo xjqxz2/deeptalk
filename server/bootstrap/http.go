@@ -24,6 +24,7 @@ import (
 	"deeptalk/internal/schedule"
 	"deeptalk/internal/search"
 	"deeptalk/internal/setting"
+	"deeptalk/internal/speech"
 	"deeptalk/internal/store"
 	"deeptalk/internal/user"
 )
@@ -99,6 +100,22 @@ func (a *App) startHTTP(ctx context.Context) error {
 			return search.ProviderDeepSeek, key
 		})
 	}
+	// 语音输入（DeepSeek ASR）：密钥存在后台设置里（AES-GCM 密文），每次请求现读现解，
+	// 后台保存后立即生效、无需重启；未配置时 service 仍存在，只是 enabled=false。
+	speechService := speech.NewService(speech.Config{
+		APIKey: func(ctx context.Context) string {
+			enc := settings.Get(ctx, setting.KeySpeechDeepSeekKey, "")
+			if enc == "" {
+				return ""
+			}
+			key, err := provider.DecryptAPIKey(cfg.Security.Secret, enc)
+			if err != nil {
+				return ""
+			}
+			return key
+		},
+		Logger: a.Log,
+	})
 	// 小程序端内容安全：只对 X-Client=mp-weixin 的请求生效
 	checker := compliance.New(compliance.Config{
 		Enabled:     cfg.WeChat.Security.Enabled,
@@ -184,6 +201,7 @@ func (a *App) startHTTP(ctx context.Context) error {
 		Memory:      memoryService,
 		Store:       userStore,
 		Apps:        a.DeepApps,
+		Speech:      speechService,
 	}, a.Log)
 
 	listener, err := net.Listen("tcp", cfg.App.Addr)

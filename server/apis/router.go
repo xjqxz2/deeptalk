@@ -23,6 +23,7 @@ import (
 	"deeptalk/internal/schedule"
 	"deeptalk/internal/security"
 	"deeptalk/internal/setting"
+	"deeptalk/internal/speech"
 	"deeptalk/internal/store"
 	"deeptalk/internal/user"
 	"deeptalk/internal/wechat"
@@ -60,6 +61,7 @@ type Deps struct {
 	Memory      *memory.Service     // 长期记忆（「小橘对你的了解」）
 	Push        *push.Service       // Web Push；nil 表示未启用
 	Presence    *push.Presence      // 用户可见性（决定要不要发通知）
+	Speech      *speech.Service     // 语音输入（DeepSeek ASR）；nil 表示未启用
 }
 
 // NewRouter 装配全部路由、中间件与静态资源。
@@ -96,6 +98,7 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 	bMemoController := b.NewMemoController(deps.Memos, deps.Audits)
 	memoMCP := memo.Handler(deps.Memos)
 	attachmentController := capi.NewAttachmentController(deps.Attachments)
+	speechController := capi.NewSpeechController(deps.Speech)
 
 	overviewController := b.NewOverviewController(deps.Users, deps.Providers, deps.Chats, deps.Audits)
 	usageController := b.NewUsageController(deps.Chats)
@@ -190,6 +193,9 @@ func NewRouter(cfg Config, deps Deps, log *slog.Logger) *gin.Engine {
 
 		cGroup.POST("/attachments", attachmentController.Upload)
 		cGroup.GET("/attachments/:id", attachmentController.Get)
+		// 语音输入：开关 + 录音上传转写（multipart，跳过签名，与附件上传同一口径）
+		cGroup.GET("/speech/config", speechController.Config)
+		cGroup.POST("/speech/transcribe", speechController.Transcribe)
 
 		cGroup.GET("/conversations", chatController.List)
 		cGroup.POST("/conversations", chatController.Create)

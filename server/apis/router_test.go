@@ -100,6 +100,8 @@ func TestReplyEndpointsRequireAuth(t *testing.T) {
 		{http.MethodPost, "/api/v1/c/conversations/1/share"},
 		{http.MethodDelete, "/api/v1/c/conversations/1/share"},
 		{http.MethodPost, "/api/v1/c/conversations"},
+		{http.MethodGet, "/api/v1/c/speech/config"},
+		{http.MethodPost, "/api/v1/c/speech/transcribe"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {

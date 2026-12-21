@@ -84,6 +84,21 @@ func (h *SettingsController) Update(c *gin.Context) {
 			recordAudit(c, h.audits, "setting.search_key", "setting", 0, "更新 DeepSeek 检索密钥")
 		}
 	}
+	if req.SpeechDeepSeekKey != nil {
+		key := strings.TrimSpace(*req.SpeechDeepSeekKey)
+		if key != "" {
+			enc, err := provider.EncryptAPIKey(h.secret, key)
+			if err != nil {
+				responses.FromError(c, err)
+				return
+			}
+			if err := h.settings.Set(ctx, setting.KeySpeechDeepSeekKey, enc); err != nil {
+				responses.FromError(c, err)
+				return
+			}
+			recordAudit(c, h.audits, "setting.speech_key", "setting", 0, "更新 DeepSeek 语音识别密钥")
+		}
+	}
 	if req.GenerationTimeoutSec != nil {
 		value := *req.GenerationTimeoutSec
 		if value < 10 || value > 300 {
@@ -154,6 +169,8 @@ func (h *SettingsController) snapshot(c *gin.Context) responses.SettingsResponse
 		SearchProvider:       h.settings.Get(ctx, setting.KeySearchProvider, search.ProviderSelf),
 		SearchDeepSeekMasked: maskSearchKey(h.settings.Get(ctx, setting.KeySearchDeepSeekKey, "")),
 		HasSearchKey:         h.settings.Get(ctx, setting.KeySearchDeepSeekKey, "") != "",
+		SpeechDeepSeekMasked: maskSearchKey(h.settings.Get(ctx, setting.KeySpeechDeepSeekKey, "")),
+		HasSpeechKey:         h.settings.Get(ctx, setting.KeySpeechDeepSeekKey, "") != "",
 		Version:              "v1.0.0",
 		StorageUsedBytes:     used,
 		StorageTotalBytes:    10 * 1024 * 1024 * 1024,

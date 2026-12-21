@@ -13,6 +13,7 @@ type SettingsRequest struct {
 	GenerationTimeoutSec *int    `json:"generation_timeout_sec"` // 生成首字节超时（秒）
 	SearchProvider       *string `json:"search_provider"`        // self / deepseek
 	SearchDeepSeekKey    *string `json:"search_deepseek_key"`    // DeepSeek 检索密钥，留空表示不修改
+	SpeechDeepSeekKey    *string `json:"speech_deepseek_key"`    // DeepSeek 语音输入（ASR）密钥，留空表示不修改
 }
 
 // Bind 绑定系统设置请求。

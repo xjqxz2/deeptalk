@@ -44,6 +44,7 @@ server/
   bootstrap/    依赖装配：config、database、http、service 生命周期
   internal/
     chat/       会话、消息、流式生成、工具调用、上下文压缩
+    speech/     语音输入：DeepSeek ASR 校验、代调与错误归类
     provider/   厂商与模型、三种上游协议适配、加解密
     search/     自建检索、DeepSeek 检索、抓页、MCP/Obscura
     billing/    用量与三段计价
@@ -465,6 +466,41 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   或系统状态坏在页面之外。**别再尝试拦截粘贴/自绘插入**，只保留「长按 → 粘贴」绕法和等系统更新。
 - 移动端输入框 `font-size` 保持 ≥16px（`max-width: 768px` 覆盖），否则 iOS 聚焦会自动放大页面。
 
+### 7.2.14 语音输入（DeepSeek ASR）
+
+- **能力边界**：C 端输入框麦克风录音 → 浏览器内转 **16 kHz 单声道 16 位 PCM WAV** →
+  `POST /api/v1/c/speech/transcribe`（multipart `file`，与附件一样跳过签名）→ 服务端调
+  DeepSeek `POST /v1/tools/asr` 转写 → 文字插回输入框。**只有 ASR（语音→文字）**；
+  TTS / 回答朗读是另一个方向，没接，别把两者混一起。
+- **为什么浏览器内转 WAV**：DeepSeek ASR 只收 16 位 PCM WAV 或 Ogg Opus；Safari/iOS 的
+  MediaRecorder 给 mp4/aac，Chrome 给 webm/opus，服务端镜像没有 ffmpeg。
+  `ui/c/src/composables/useVoiceInput.ts` 用 WebAudio `decodeAudioData` 解码 → 混单声道 →
+  区间平均降采样到 16 kHz → 手写 44 字节 WAV 头。降采样不要用丢点抽样（会混叠）。
+- **限制对齐上游**：≤120 秒、≤8 MiB；前端录到 120 秒自动停并裁剪到 `120 × 16000` 帧；
+  后端 `internal/speech` 仍二次校验 WAV 头（PCM / 16 位 / 1–2 声道 / 采样率白名单 / 时长 /
+  截断与伪造长度），Ogg Opus 只查 `OggS` + `OpusHead` 后交上游校验时长；错误用哨兵错误
+  （未配置 / 格式 / 过长 / 过大 / 空音频 / 空转写 / 400 拒收 / 超时 / 繁忙 / 上游故障）映射成中文提示。
+- **Key 独立配置**：`setting.KeySpeechDeepSeekKey = speech_deepseek_key`，后台「系统设置 →
+  语音输入（DeepSeek 语音识别）」填写；**不跟 `search_deepseek_key` 共用或回退**（计费与用途不同）。
+  AES-GCM 加密入库，设置接口只回 `has_speech_key` / `speech_deepseek_masked`，明文不进响应。
+  bootstrap 的 `APIKey` 闭包每次请求现读设置并解密，后台保存后无需重启。
+- **开关给前端**：`GET /c/speech/config`（已登录，始终 200）返回 `{enabled}`；未配置时
+  `enabled=false`，C 端不显示麦克风按钮（Composer 仅在 `voiceAvailable` 为真时渲染）；
+  别把未配置做成报错，也别放进匿名的 `/c/auth/config`。
+- **交互**：点麦克风先在用户手势调用栈里 `getUserMedia` 并创建/恢复 AudioContext；录音中
+  收起键盘、显示计时（`正在聆听 0:05`）与取消；再点麦克风结束并转写；识别中显示进度、可取消
+  （abort 上传，迟到结果按会话号丢弃）。`canSend` 与 Enter 守卫都要求 `voicePhase === 'idle'`，
+  录音 / 识别中不能发送。识别成功按录音前光标插入（草稿未变时）；草稿变了按当前光标或末尾
+  追加，不覆盖用户新输入；插入后聚焦并把光标放到插入文本末尾。
+- **权限与环境**：`getUserMedia` 需要安全上下文（HTTPS / localhost）；iOS PWA 需允许「小橘」
+  使用麦克风；权限被拒 / 无麦克风 / 被占用分别给可操作提示；组件卸载自动取消并释放轨道、
+  关闭 AudioContext。iOS 粘贴导致输入法卡死的系统 bug 见 §7.2.13，与语音输入无关。
+- **测试**：`internal/speech` 覆盖 WAV 校验边界、Ogg 透传、上游状态码 / 超时 / 未配置；
+  `apis/c/speech_test.go` 覆盖 multipart 与错误文案；`apis/b/settings_test.go` 覆盖语音 Key
+  加密落库、掩码回显、空白不覆盖、与检索 Key 互不影响；Playwright 用 Chromium fake media
+  （`--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`）验证录音→WAV→上传
+  →中间光标插入 / 取消 / 错误 / 未配置隐藏入口全流程。
+
 ### 7.3 小程序 WebSocket
 
 `/api/v1/c/ws`，帧格式 `{type, ...}`：`send / stop / interject`。**`ws.send(frame)` 内部已经 `JSON.stringify`，调用方必须传对象，不能传字符串**（否则服务端解析失败直接断连）。
@@ -622,6 +658,9 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 | Enter 守卫只认 `isComposing` | Safari 确认候选的 keydown 在 compositionend 之后且 isComposing=false，回车被当成发送/换行 | 同时看 `composing` 标志与 `keyCode === 229`；失焦复位组词标志 |
 | iOS 粘贴后不管焦点 | 粘贴后输入框悄悄失焦，键盘还在却打不出字（中文尤甚），严重时整页按钮点不动 | 仅当粘贴前聚焦、粘贴后失焦时恢复焦点与光标（放到插入后位置） |
 | 用户点 iOS 27 键盘上方「从…粘贴」候选后中文输入法失效 | 键盘还是拼音但只能打出英文/原始拼音字母（Safari 与 PWA 都复现，系统 bug） | 让用户长按输入框走编辑菜单的「粘贴」；已坏时刷新/切换键盘语言/回主屏；页面层拦截粘贴也已试过无效（`e75eacb` 回退），别再试 |
+| 浏览器录音直接上传 MediaRecorder 产物 | Safari 是 mp4/aac、Chrome 是 webm/opus，DeepSeek ASR 只收 WAV/Ogg Opus，服务端无 ffmpeg 会直接 400 | 浏览器内 WebAudio 解码 → 16 kHz 单声道 16 位 WAV 再 multipart 上传；服务端二次校验 WAV 头 |
+| 语音 Key 与联网检索 Key 共用/回退 | 两项用途与计费不同，改一个连带影响另一个 | 独立 `speech_deepseek_key`，后台单独配置、掩码回显、加密入库 |
+| 录音/识别中允许发送或 Enter 触发发送 | 半截内容发出去，或与转写结果抢输入框 | `canSend` 与 Enter 守卫都要求 `voicePhase === 'idle'` |
 | nginx 给应用响应 `add_header Access-Control-Allow-Origin` | 网关自己也发一份，两个 ACAO 浏览器直接判 CORS 失败（`200` 但 `CORS error`） | 先 `proxy_hide_header Access-Control-Allow-Origin;` 屏蔽上游的，再 add_header，保证只有一份 |
 | 沙箱 iframe 里应用发 POST/PUT/DELETE 全部失败 | opaque origin 会先发 OPTIONS 预检，deepapps 网关对 OPTIONS 回 **501**，请求卡在预检 | nginx 的 `/apps/` 里直接应答 OPTIONS（204 + CORS 头），并给真实响应加 `add_header Access-Control-Allow-Origin '*' always`（`always` 不能省，否则 4xx 响应没有该头） |
 | 应用面板常驻挂载（不写 `v-if`） | 关闭时也白占 480px，顶栏按钮被挤到中间 | `v-if="appPanel.open"` 才渲染 |

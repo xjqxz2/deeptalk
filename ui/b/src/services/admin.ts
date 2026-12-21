@@ -216,6 +216,13 @@ export function updateSettings(payload: {
   default_model_id?: number
   fallback_model_id?: number
   max_output_tokens?: number
+  /* 以下字段后台设置页按需直接用 put 提交；保留在类型里便于后续复用 */
+  site_name?: string
+  generation_timeout_sec?: number
+  search_provider?: 'self' | 'deepseek' | 'builtin'
+  search_deepseek_key?: string
+  /** DeepSeek 语音输入（ASR）密钥；留空表示不修改 */
+  speech_deepseek_key?: string
 }): Promise<SettingsInfo> {
   return put<SettingsInfo>('/b/settings', payload)
 }

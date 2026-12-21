@@ -331,6 +331,9 @@ export interface SettingsInfo {
   search_provider: 'self' | 'deepseek' | 'builtin'
   search_deepseek_masked: string
   has_search_key: boolean
+  /** DeepSeek 语音输入（ASR）密钥的掩码；空串表示未配置 */
+  speech_deepseek_masked: string
+  has_speech_key: boolean
   version: string
   storage_used_bytes: number
   storage_total_bytes: number

@@ -33,6 +33,8 @@ const savingTimeout = ref(false)
 const savingSearch = ref(false)
 const searchProvider = ref<'self' | 'deepseek' | 'builtin'>('self')
 const searchKey = ref('')
+const speechKey = ref('')
+const savingSpeech = ref(false)
 const savingRegistration = ref(false)
 const savingRouting = ref(false)
 const savingBudget = ref(false)
@@ -139,6 +141,28 @@ async function saveSearchProvider(): Promise<void> {
     message.error(error instanceof Error ? error.message : '保存失败')
   } finally {
     savingSearch.value = false
+  }
+}
+
+/**
+ * 保存语音输入（DeepSeek ASR）密钥。
+ * Key 独立于联网检索密钥，加密存库；留空不修改由后端处理（这里要求非空）。
+ */
+async function saveSpeechKey(): Promise<void> {
+  const key = speechKey.value.trim()
+  if (!key) {
+    message.warning('请填写 DeepSeek 语音识别 Key')
+    return
+  }
+  savingSpeech.value = true
+  try {
+    settings.value = await updateSettings({ speech_deepseek_key: key })
+    speechKey.value = ''
+    message.success('语音识别 Key 已保存，C 端刷新页面后出现麦克风')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '保存失败')
+  } finally {
+    savingSpeech.value = false
   }
 }
 
@@ -252,6 +276,35 @@ onMounted(async () => {
             <TeamOutlined />
             当前共 {{ formatNumber(admin.overview?.total_users ?? 0) }} 个账号，本月新增
             {{ admin.overview?.new_this_month ?? 0 }} 个。
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>语音输入（DeepSeek 语音识别）</h2>
+              <p>C 端输入框麦克风：录音上传后调用 DeepSeek ASR 转成文字；Key 独立配置。</p>
+            </div>
+            <span class="status-pill" :class="{ off: !settings?.has_speech_key }">
+              <i />
+              {{ settings?.has_speech_key ? '已配置' : '未配置' }}
+            </span>
+          </div>
+          <div class="search-config">
+            <label class="field-label">DeepSeek 语音 Key</label>
+            <div class="search-key">
+              <a-input-password
+                v-model:value="speechKey"
+                :placeholder="settings?.has_speech_key ? `已配置 ${settings.speech_deepseek_masked}（留空表示不修改）` : 'sk-...'"
+                autocomplete="new-password"
+              />
+              <a-button type="primary" size="small" :loading="savingSpeech" @click="saveSpeechKey">保存</a-button>
+            </div>
+            <p class="field-hint">
+              调用 DeepSeek 官方 <code>/v1/tools/asr</code>（语音识别），按音频时长计费（刊例 0.78 元/小时，限时 0.39 元/小时）；
+              单次录音最长 2 分钟、≤8 MiB，浏览器内先转成 16 kHz 单声道 WAV 再上传。Key 以 AES-GCM 加密入库、只回显掩码；
+              留空保存不会修改已有 Key。保存后无需重启，C 端刷新页面即可看到麦克风按钮。
+            </p>
           </div>
         </section>
 

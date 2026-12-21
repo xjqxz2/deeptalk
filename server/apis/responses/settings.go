@@ -12,6 +12,8 @@ type SettingsResponse struct {
 	SearchProvider       string `json:"search_provider"`        // self / deepseek
 	SearchDeepSeekMasked string `json:"search_deepseek_masked"` // 已配置密钥的掩码
 	HasSearchKey         bool   `json:"has_search_key"`         // 是否已配置密钥
+	SpeechDeepSeekMasked string `json:"speech_deepseek_masked"` // 已配置语音密钥的掩码
+	HasSpeechKey         bool   `json:"has_speech_key"`         // 是否已配置语音密钥
 	Version              string `json:"version"`                // 版本
 	StorageUsedBytes     int64  `json:"storage_used_bytes"`     // 存储已用
 	StorageTotalBytes    int64  `json:"storage_total_bytes"`    // 存储上限

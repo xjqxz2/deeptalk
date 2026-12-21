@@ -8,6 +8,8 @@ import type { Attachment } from '@deeptalk/shared'
 import { message } from 'ant-design-vue'
 import ModelSelect from './ModelSelect.vue'
 import { fetchMemoryState, setMemoryInject } from '@/services/memory'
+import { fetchSpeechConfig } from '@/services/speech'
+import { useVoiceInput } from '@/composables/useVoiceInput'
 import {
   ArrowUpOutlined,
   BulbOutlined,
@@ -57,12 +59,42 @@ const draft = ref(props.text)
 /** 中文输入法组合态：组词中不发送、不改高度、不覆盖草稿。 */
 const composing = ref(false)
 
+/**
+ * 语音输入：麦克风录音 → 浏览器内转 16 kHz WAV → 服务端 DeepSeek ASR 转写 → 插入草稿。
+ * 是否显示麦克风由后台是否配置了语音 Key 决定（/c/speech/config）。
+ */
+const voiceAvailable = ref(false)
+/** 录音开始时的插入位置与基准草稿；识别回来后草稿没变就插回原光标，变了就按当前光标。 */
+const voiceRange = ref<{ start: number; end: number; base: string } | null>(null)
+const {
+  phase: voicePhase,
+  clock: voiceClock,
+  start: startVoice,
+  stop: stopVoice,
+  cancel: cancelVoice,
+} = useVoiceInput({
+  onText: (text) => insertVoiceText(text),
+  onError: (voiceMessage) => {
+    voiceRange.value = null
+    message.error(voiceMessage)
+  },
+})
+
 const canSend = computed(
   () =>
     (props.text.trim().length > 0 || (props.attachments?.length ?? 0) > 0) &&
     !props.uploading &&
-    !props.disabled,
+    !props.disabled &&
+    // 录音/识别期间不允许发送，避免把半截内容发出去或与转写结果抢输入框
+    voicePhase.value === 'idle',
 )
+
+/** 麦克风按钮文案：随录音状态变化。 */
+const voiceButtonTitle = computed(() => {
+  if (voicePhase.value === 'recording') return '结束录音并转写'
+  if (voicePhase.value === 'transcribing') return '正在识别语音…'
+  return '语音输入：点按开始说话（最多 2 分钟）'
+})
 
 /** 生成中按发送是"插话"，会等这一轮结束再处理。 */
 const sendLabel = computed(() => (props.generating ? '插话' : '发送消息'))
@@ -179,6 +211,7 @@ function onBlur(): void {
 /** 键盘规则：Enter 发送、Shift+Enter 换行、输入法组词中的回车不发送。 */
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Enter') return
+  if (voicePhase.value !== 'idle') return
   if (event.shiftKey) return
   // Safari 会在 compositionend 之后才派发「确认候选」的 keydown（此时 isComposing 已是
   // false），只认 isComposing 会把确认候选的回车拦成发送/换行，所以还要看 keyCode 229。
@@ -192,6 +225,73 @@ function onKeydown(event: KeyboardEvent): void {
 function submit(): void {
   if (!canSend.value) return
   emit('send')
+}
+
+/** 读取语音输入开关；未配置 Key 或接口异常时隐藏麦克风（不报错）。 */
+async function loadSpeechConfig(): Promise<void> {
+  try {
+    const config = await fetchSpeechConfig()
+    voiceAvailable.value = config.enabled
+  } catch {
+    voiceAvailable.value = false
+  }
+}
+
+/**
+ * 点麦克风：空闲时开始录音（先记录光标位置、收起键盘），录音中再点结束并转写。
+ * startVoice 必须在点击的调用栈里同步发起，getUserMedia 需要用户手势。
+ */
+function toggleVoice(): void {
+  if (!voiceAvailable.value) return
+  if (voicePhase.value === 'recording') {
+    stopVoice()
+    return
+  }
+  if (voicePhase.value === 'transcribing') return
+  const element = textarea.value
+  const start = Math.min(element?.selectionStart ?? draft.value.length, draft.value.length)
+  const end = Math.max(start, Math.min(element?.selectionEnd ?? start, draft.value.length))
+  voiceRange.value = { start, end, base: draft.value }
+  // 收音时收起键盘，避免键盘占位与输入法状态干扰；识别完成后再聚焦回来
+  element?.blur()
+  void startVoice()
+}
+
+/**
+ * 把转写文本插入草稿。
+ * 录音前记录了插入范围：识别回来时草稿没被别人改过就插回原光标；改过就按当前光标
+ * （或追加到末尾），不覆盖录音期间用户新输入的内容。插入后聚焦并把光标放到文本末尾，
+ * 用户可直接修改或发送。
+ */
+function insertVoiceText(spoken: string): void {
+  const text = spoken.trim()
+  const saved = voiceRange.value
+  voiceRange.value = null
+  if (!text) return
+  const element = textarea.value
+  let start = draft.value.length
+  let end = start
+  if (saved && draft.value === saved.base) {
+    start = Math.min(saved.start, draft.value.length)
+    end = Math.max(start, Math.min(saved.end, draft.value.length))
+  } else if (element && document.activeElement === element) {
+    start = Math.min(element.selectionStart ?? start, draft.value.length)
+    end = Math.max(start, Math.min(element.selectionEnd ?? start, draft.value.length))
+  }
+  // 直接改 draft：由下方同步 watch 回写父组件 v-model（与正常输入同一路径）
+  draft.value = draft.value.slice(0, start) + text + draft.value.slice(end)
+  nextTick(() => {
+    const target = textarea.value
+    if (!target) return
+    target.focus()
+    const caret = start + text.length
+    try {
+      target.setSelectionRange(caret, caret)
+    } catch {
+      // 个别移动浏览器在聚焦动画中设置选区会抛错；文本已插入，忽略即可
+    }
+    resize()
+  })
 }
 
 // 父组件改 text（发送后清空、发送失败恢复、待发送回填）时同步到本地草稿；
@@ -243,6 +343,7 @@ const memoryBusy = ref(false)
 /** 首次渲染时读一次开关状态。 */
 onMounted(() => {
   void loadMemoryState()
+  void loadSpeechConfig()
 })
 
 async function loadMemoryState(): Promise<void> {
@@ -314,6 +415,25 @@ defineExpose({ focus })
         multiple
         @change="onFileChange"
       />
+      <!-- 语音输入状态条：录音中显示计时并可点麦克风结束，识别中显示进度并可取消 -->
+      <div
+        v-if="voicePhase !== 'idle'"
+        class="voice-strip"
+        :class="voicePhase"
+        role="status"
+        aria-live="polite"
+      >
+        <template v-if="voicePhase === 'recording'">
+          <span class="voice-dot" aria-hidden="true" />
+          <span class="voice-status">正在聆听 {{ voiceClock }}</span>
+          <span class="voice-tip">点麦克风结束并转写</span>
+        </template>
+        <template v-else>
+          <LoadingOutlined spin />
+          <span class="voice-status">正在识别语音…</span>
+        </template>
+        <button type="button" class="voice-cancel" @click="cancelVoice">取消</button>
+      </div>
       <textarea
         ref="textarea"
         v-model="draft"
@@ -339,6 +459,37 @@ defineExpose({ focus })
             @click="pickFiles"
           >
             <PaperClipOutlined />
+          </button>
+          <!-- 语音输入：仅当后台配置了 DeepSeek 语音 Key 时显示（/c/speech/config） -->
+          <button
+            v-if="voiceAvailable"
+            class="icon-btn voice-btn"
+            :class="{ 'voice-recording': voicePhase === 'recording', 'voice-transcribing': voicePhase === 'transcribing' }"
+            type="button"
+            :disabled="disabled || uploading || voicePhase === 'transcribing'"
+            :title="voiceButtonTitle"
+            :aria-label="voiceButtonTitle"
+            :aria-pressed="voicePhase === 'recording'"
+            @click="toggleVoice"
+          >
+            <LoadingOutlined v-if="voicePhase === 'transcribing'" spin />
+            <svg
+              v-else
+              class="voice-mic-icon"
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="9" y="3" width="6" height="11" rx="3" />
+              <path d="M5 11a7 7 0 0 0 14 0" />
+              <path d="M12 18v3" />
+            </svg>
           </button>
           <!-- 记忆开关：打开则这轮对话会带上「小橘对你的了解」，关闭则不带 -->
           <button
@@ -554,6 +705,108 @@ defineExpose({ focus })
 .icon-btn:disabled {
   color: var(--dt-text-disabled);
   cursor: not-allowed;
+}
+
+/* 语音输入：录音状态条与麦克风按钮（颜色走主题令牌，深色自动适配） */
+.voice-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--dt-line);
+  border-radius: 9px;
+  background: var(--dt-brand-softer);
+  color: var(--dt-text-secondary);
+  font-size: 11.6px;
+}
+
+.voice-strip.recording {
+  border-color: color-mix(in srgb, var(--dt-danger) 30%, var(--dt-line));
+  background: var(--dt-danger-soft);
+}
+
+.voice-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dt-danger);
+  animation: voice-pulse 1.1s ease-in-out infinite;
+}
+
+.voice-status {
+  color: var(--dt-text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.voice-tip {
+  overflow: hidden;
+  color: var(--dt-text-faint);
+  font-size: 10.6px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.voice-cancel {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 2px 4px;
+  border: none;
+  background: transparent;
+  color: var(--dt-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.voice-cancel:hover {
+  color: var(--dt-brand-hover);
+}
+
+.voice-btn {
+  color: var(--dt-text-muted);
+}
+
+.voice-btn:hover:not(:disabled) {
+  color: var(--dt-brand);
+  background: var(--dt-hover);
+}
+
+.voice-btn.voice-recording {
+  color: var(--dt-danger-text);
+  background: var(--dt-danger-soft);
+}
+
+.voice-btn.voice-recording:hover:not(:disabled) {
+  color: var(--dt-danger-text);
+  background: color-mix(in srgb, var(--dt-danger) 16%, transparent);
+}
+
+.voice-btn.voice-transcribing {
+  color: var(--dt-brand);
+}
+
+.voice-mic-icon {
+  display: block;
+}
+
+@keyframes voice-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.78);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-dot {
+    animation: none;
+  }
 }
 
 .send-btn {
