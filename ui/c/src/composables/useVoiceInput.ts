@@ -32,6 +32,8 @@ export const MAX_VOICE_SECONDS = 120
 const TARGET_SAMPLE_RATE = 16000
 /** 120 秒对应的 16 kHz 采样帧数。 */
 const MAX_ENCODED_FRAMES = MAX_VOICE_SECONDS * TARGET_SAMPLE_RATE
+/** 声波条数量：HUD 上的实时声波由它驱动，与 Composer 的渲染条数共用同一份数据。 */
+export const WAVE_BAR_COUNT = 21
 /**
  * 选当前浏览器支持的录音 MIME；都不支持时返回空串让浏览器用默认格式。
  * 只用于喂给 WebAudio 解码，最终统一转 WAV。WebKit/Safari 优先 audio/mp4（AAC）——
@@ -189,6 +191,10 @@ function describeVoiceError(error: unknown): string {
 export function useVoiceInput(options: VoiceInputOptions) {
   const phase = ref<VoicePhase>('idle')
   const elapsedMs = ref(0)
+  /** 实时声波：每个元素 0..1，对应一个频段的音量（静音时为 0，由界面保留最小高度）。 */
+  const waveBars = ref<number[]>(new Array<number>(WAVE_BAR_COUNT).fill(0))
+  /** 整体音量（0..1），用于 HUD 的呼吸光晕；与声波条同源。 */
+  const waveLevel = ref(0)
   /** 录音时长展示（m:ss），上限 2:00。 */
   const clock = computed(() => {
     const total = Math.floor(elapsedMs.value / 1000)
@@ -210,6 +216,133 @@ export function useVoiceInput(options: VoiceInputOptions) {
   let uploadAbort: AbortController | null = null
   let startedAt = 0
   let audioContext: AudioContext | null = null
+  /** 实时声波分析节点：只在录音期间存在，停止/取消时立即断开并释放。 */
+  let waveAnalyser: AnalyserNode | null = null
+  let waveSource: MediaStreamAudioSourceNode | null = null
+  let waveSink: GainNode | null = null
+  // 显式标明底层是 ArrayBuffer：getByteFrequencyData / getByteTimeDomainData 不接受 SharedArrayBuffer 泛型
+  let waveBins: Uint8Array<ArrayBuffer> | null = null
+  let waveTime: Uint8Array<ArrayBuffer> | null = null
+  let waveRanges: Array<[number, number]> = []
+  let wavePrev: number[] = new Array<number>(WAVE_BAR_COUNT).fill(0)
+  let waveRaf = 0
+  let waveLastPaint = 0
+
+  /**
+   * 开始驱动声波：取麦克风媒体流 → AnalyserNode，低频到高频映射成 WAVE_BAR_COUNT 条。
+   *
+   * 不把麦克风直接接到扬声器（会啸叫），但经过一个增益为 0 的节点接到 destination：
+   * 部分浏览器只处理能到达输出的音频图，这样分析节点才会持续拿到数据。
+   * 任何一步失败都静默降级为「无声波但录音正常」，不能让可视化影响语音输入本身。
+   */
+  function startWaveform(media: MediaStream): void {
+    stopWaveform()
+    if (!audioContext || audioContext.state === 'closed') return
+    try {
+      const source = audioContext.createMediaStreamSource(media)
+      const analyser = audioContext.createAnalyser()
+      analyser.fftSize = 512
+      analyser.smoothingTimeConstant = 0.65
+      analyser.minDecibels = -88
+      analyser.maxDecibels = -18
+      const sink = audioContext.createGain()
+      sink.gain.value = 0
+      source.connect(analyser)
+      analyser.connect(sink)
+      sink.connect(audioContext.destination)
+      waveSource = source
+      waveAnalyser = analyser
+      waveSink = sink
+      waveBins = new Uint8Array(analyser.frequencyBinCount)
+      waveTime = new Uint8Array(analyser.fftSize)
+      wavePrev = new Array<number>(WAVE_BAR_COUNT).fill(0)
+      // 人声能量集中在低频到 5.5kHz：按指数分配频段，低频多给几条、高频少给几条。
+      const sampleRate = audioContext.sampleRate
+      const nyquist = sampleRate / 2
+      const freqAt = (t: number): number => 80 + (5600 - 80) * Math.pow(t, 1.6)
+      waveRanges = []
+      for (let i = 0; i < WAVE_BAR_COUNT; i++) {
+        const startBin = Math.floor((freqAt(i / WAVE_BAR_COUNT) / nyquist) * waveBins.length)
+        const endBin = Math.ceil((freqAt((i + 1) / WAVE_BAR_COUNT) / nyquist) * waveBins.length)
+        const start = Math.max(1, Math.min(waveBins.length - 1, startBin))
+        waveRanges.push([start, Math.max(start + 1, Math.min(waveBins.length, endBin))])
+      }
+      if (audioContext.state === 'suspended') void audioContext.resume().catch(() => {})
+    } catch {
+      stopWaveform()
+      return
+    }
+
+    const tick = (now: number): void => {
+      const analyser = waveAnalyser
+      const bins = waveBins
+      const time = waveTime
+      if (!analyser || !bins || !time) return
+      waveRaf = window.requestAnimationFrame(tick)
+      // 约 30fps：手机端够顺滑，也不会为了 21 条柱子把主线程压满。
+      if (now - waveLastPaint < 32) return
+      waveLastPaint = now
+      analyser.getByteFrequencyData(bins)
+      analyser.getByteTimeDomainData(time)
+      let sumSq = 0
+      for (let i = 0; i < time.length; i++) {
+        const centered = (time[i] - 128) / 128
+        sumSq += centered * centered
+      }
+      const rms = Math.sqrt(sumSq / time.length)
+      const next = new Array<number>(WAVE_BAR_COUNT)
+      for (let i = 0; i < WAVE_BAR_COUNT; i++) {
+        const [start, end] = waveRanges[i] ?? [1, 2]
+        let sum = 0
+        for (let bin = start; bin < end; bin++) sum += bins[bin]
+        const raw = sum / Math.max(1, end - start) / 255
+        // 原始值偏小：轻度提亮并随整体音量变化，听起来/看起来才像在“响应”。
+        const target = Math.min(1, Math.pow(raw, 0.8) * (0.55 + Math.min(1, rms * 4) * 0.9))
+        const prev = wavePrev[i]
+        // 起音快、回落慢：说话时的跳动更接近常见语音助手声波的手感。
+        wavePrev[i] = target > prev ? prev + (target - prev) * 0.62 : prev + (target - prev) * 0.2
+        next[i] = Math.round(wavePrev[i] * 1000) / 1000
+      }
+      waveBars.value = next
+      waveLevel.value = Math.round(Math.min(1, rms * 4.5) * 100) / 100
+    }
+    waveLastPaint = 0
+    waveRaf = window.requestAnimationFrame(tick)
+  }
+
+  /** 停止声波分析并断开节点；可重复调用。 */
+  function stopWaveform(): void {
+    if (waveRaf) {
+      window.cancelAnimationFrame(waveRaf)
+      waveRaf = 0
+    }
+    try {
+      waveSource?.disconnect()
+    } catch {
+      // 节点已断开时 disconnect 可能抛错，忽略
+    }
+    try {
+      waveAnalyser?.disconnect()
+    } catch {
+      // 同上
+    }
+    try {
+      waveSink?.disconnect()
+    } catch {
+      // 同上
+    }
+    waveSource = null
+    waveAnalyser = null
+    waveSink = null
+    waveBins = null
+    waveTime = null
+    waveRanges = []
+    wavePrev = new Array<number>(WAVE_BAR_COUNT).fill(0)
+    if (waveBars.value.some((value) => value !== 0)) {
+      waveBars.value = new Array<number>(WAVE_BAR_COUNT).fill(0)
+    }
+    waveLevel.value = 0
+  }
 
   function clearCaptureTimers(): void {
     if (timer !== null) {
@@ -223,6 +356,7 @@ export function useVoiceInput(options: VoiceInputOptions) {
   }
 
   function releaseStream(): void {
+    stopWaveform()
     stream?.getTracks().forEach((track) => track.stop())
     stream = null
   }
@@ -306,6 +440,7 @@ export function useVoiceInput(options: VoiceInputOptions) {
         return
       }
       stream = media
+      startWaveform(media)
       const mime = pickRecordMime()
       let record: MediaRecorder
       try {
@@ -426,5 +561,5 @@ export function useVoiceInput(options: VoiceInputOptions) {
     resetSession()
   })
 
-  return { phase, elapsedMs, clock, start, stop, cancel }
+  return { phase, elapsedMs, clock, waveBars, waveLevel, start, stop, cancel }
 }

@@ -516,6 +516,14 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   关闭 AudioContext。**首次授权弹窗会打断按住手势（pointercancel）并取消本次录音**，允许后再按住一次即可；
   不要把权限被拒做成永久禁用按钮（用户改完系统设置刷新即可重试）。iOS 粘贴导致输入法卡死的系统 bug
   见 §7.2.13，与语音输入无关。
+- **实时声波（2026-12-22）**：录音期间 `useVoiceInput` 用 `AudioContext.createMediaStreamSource →
+  AnalyserNode`（`fftSize=512`）实时分析麦克风，按 80–5600Hz 指数频段映射成 `WAVE_BAR_COUNT=21`
+  条并暴露 `waveBars`（0..1）与 `waveLevel`；rAF 约 30fps、起音快回落慢。音频图必须经过
+  `gain=0` 的静音节点接到 `destination`（**不能把麦克风直接接扬声器**，会啸叫；不接输出则部分
+  浏览器不驱动分析图）。停止 / 取消时 `stopWaveform()` 断开节点、取消 rAF、归零数组；任何分析
+  异常静默降级，不能影响录音与转写。HUD 录音态用 `.voice-wave` 内 21 根 `.voice-wave-bar`
+  （静音保留 14% 最小高度）替代原来的静态麦克风圆球；`--voice-level` 驱动光晕与轻微缩放，
+  上滑到取消区时整排变红（`.voice-wave.is-cancel`）；`prefers-reduced-motion` 下去掉过渡。
 - **用量记录（`speech_usages`）**：每次**成功**转写由 `Transcribe` 成功后控制器调
   `speech.RecordUsage(ctx, userID, result.DurationMS)` 写一条记录——失败 / 取消 / 无效音频
   **不记**（与上游计费口径一致，避免虚增费用）。表固定名 `speech_usages`（实现
@@ -545,7 +553,10 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   太短提示、识别中取消、错误复位、WAV 16k 单声道校验与未配置隐藏入口；语音模式还覆盖「输入框被大按钮
   覆盖 / 发送按钮隐藏 / 转写成功自动切回文字并恢复光标 / 切回文字恢复光标」；并验证 PC 上下文
   （非触屏）不显示语音入口、不请求 `/c/speech/config`；以及语音统计页四粒度切换 /
-  桶数 / 数值 / CSV 导出。
+  桶数 / 数值 / CSV 导出。声波用 Chromium fake media（`--use-fake-device-for-media-stream`）验证：
+  按住后 21 根 `.voice-wave-bar` 的 `scaleY` 随音频变化（非恒定）、`--voice-level` 有起伏；
+  上滑进入取消区后 `.voice-wave` 带 `is-cancel`、文案变「松开 取消」、松手不上传；
+  正常按住松手仍完成转写，页面无报错。
 
 ### 7.2.15 手机端 / PWA 布局与输入区（对齐 DeepSeek 手机网页）
 

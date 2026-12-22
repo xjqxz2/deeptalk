@@ -108,6 +108,8 @@ const {
   phase: voicePhase,
   elapsedMs: voiceElapsedMs,
   clock: voiceClock,
+  waveBars: voiceBars,
+  waveLevel: voiceLevel,
   start: startVoice,
   stop: stopVoice,
   cancel: cancelVoice,
@@ -131,6 +133,15 @@ const holdTalkLabel = computed(() => {
   if (pressing.value) return cancelArmed.value ? '松开 取消' : '松开 转文字'
   return '按住 说话'
 })
+
+/**
+ * 把 0..1 的声波音量映射成柱子的缩放比。
+ * 静音也保留 14% 的最小高度（一排小圆点），避免画面看起来像卡死。
+ */
+function voiceBarTransform(value: number): string {
+  const level = Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0))
+  return `scaleY(${(0.14 + level * 0.86).toFixed(2)})`
+}
 
 const canSend = computed(
   () =>
@@ -863,25 +874,20 @@ defineExpose({ focus })
             <button type="button" class="voice-hud-cancel" @click="cancelVoiceNow">取消识别</button>
           </template>
           <template v-else-if="voicePhase === 'recording'">
-            <span class="voice-hud-orb" :class="{ 'is-cancel': cancelArmed }">
-              <CloseOutlined v-if="cancelArmed" />
-              <svg
-                v-else
-                viewBox="0 0 24 24"
-                width="26"
-                height="26"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <rect x="9" y="3" width="6" height="11" rx="3" />
-                <path d="M5 11a7 7 0 0 0 14 0" />
-                <path d="M12 18v3" />
-              </svg>
-            </span>
+            <!-- 实时声波：21 根柱子跟随麦克风音量/频段起伏；上滑到取消区时整体变红 -->
+            <div
+              class="voice-wave"
+              :class="{ 'is-cancel': cancelArmed }"
+              :style="{ '--voice-level': voiceLevel.toFixed(2) }"
+              aria-hidden="true"
+            >
+              <span
+                v-for="(bar, index) in voiceBars"
+                :key="index"
+                class="voice-wave-bar"
+                :style="{ transform: voiceBarTransform(bar) }"
+              />
+            </div>
             <strong class="voice-hud-title">{{ cancelArmed ? '松开 取消' : '松开 转文字' }}</strong>
             <span class="voice-hud-timer">{{ voiceClock }}</span>
             <span class="voice-hud-tip" :class="{ 'is-cancel': cancelArmed }">
@@ -1118,6 +1124,46 @@ defineExpose({ focus })
   background: var(--dt-danger-soft);
 }
 
+/* 实时声波：录音时替代静态圆球，21 根柱子跟随软件分析出的音量与频段起伏 */
+.voice-wave {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: min(200px, 64vw);
+  height: 56px;
+  margin-bottom: 8px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--dt-brand-soft);
+  box-shadow: 0 0 calc(8px + var(--voice-level, 0) * 22px)
+    color-mix(in srgb, var(--dt-brand) 28%, transparent);
+  transform: scale(calc(1 + var(--voice-level, 0) * 0.035));
+  transition: background 0.16s ease, box-shadow 0.12s linear, transform 0.12s linear;
+}
+
+.voice-wave.is-cancel {
+  background: var(--dt-danger-soft);
+  box-shadow: none;
+  transform: none;
+}
+
+.voice-wave-bar {
+  flex: 1 1 0;
+  min-width: 2px;
+  max-width: 5px;
+  height: 34px;
+  border-radius: 999px;
+  background: var(--dt-brand);
+  transform-origin: center;
+  transition: transform 64ms linear, background 0.16s ease;
+  will-change: transform;
+}
+
+.voice-wave.is-cancel .voice-wave-bar {
+  background: var(--dt-danger);
+}
+
 .voice-hud-orb {
   display: inline-flex;
   align-items: center;
@@ -1314,7 +1360,9 @@ defineExpose({ focus })
 @media (prefers-reduced-motion: reduce) {
   .voice-hud,
   .voice-hud-orb,
-  .voice-hud-arrow {
+  .voice-hud-arrow,
+  .voice-wave,
+  .voice-wave-bar {
     animation: none;
     transition: none;
   }
