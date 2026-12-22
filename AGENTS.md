@@ -514,8 +514,15 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - **权限与环境**：`getUserMedia` 需要安全上下文（HTTPS / localhost）；iOS PWA 需允许「小橘」
   使用麦克风；权限被拒 / 无麦克风 / 被占用分别给可操作提示；组件卸载自动取消并释放轨道、
   关闭 AudioContext。**首次授权弹窗会打断按住手势（pointercancel）并取消本次录音**，允许后再按住一次即可；
-  不要把权限被拒做成永久禁用按钮（用户改完系统设置刷新即可重试）。iOS 粘贴导致输入法卡死的系统 bug
-  见 §7.2.13，与语音输入无关。
+  不要把权限被拒做成永久禁用按钮（用户改完系统设置刷新即可重试）。
+  **点击话筒时预申请权限（2026-12-22）**：进入语音模式前先在话筒按钮的点击手势里调
+  `prime()`（第一个 `await` 就是 `getUserMedia`，**之前不能 await 权限查询等异步操作**，否则 iOS
+  不认用户手势、不给弹窗），系统确认框在「点击话筒」时就弹出来；允许后立刻停掉轨道、进入语音模式，
+  之后按住说话直接取流，不会被授权弹窗打断手势；拒绝 / 无设备 / 被占用时提示并留在文字模式。
+  拿到授权后释放轨道：iOS 每次重开 PWA 仍会重新询问（只有 Safari 站点权限设为「允许」或原生 App
+  才能跨启动记住），但同一次页面打开内不会重复弹；这段代码**不是**权限持久化。等待授权期间
+  `voicePreparing` 置位，话筒按钮禁用并显示转圈，避免连点重复弹窗。
+  iOS 粘贴导致输入法卡死的系统 bug 见 §7.2.13，与语音输入无关。
 - **实时声波（2026-12-22）**：录音期间 `useVoiceInput` 用 `AudioContext.createMediaStreamSource →
   AnalyserNode`（`fftSize=512`）实时分析麦克风，按 80–5600Hz 指数频段映射成 `WAVE_BAR_COUNT=21`
   条并暴露 `waveBars`（0..1）与 `waveLevel`；rAF 约 30fps、起音快回落慢。音频图必须经过
@@ -556,7 +563,8 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   桶数 / 数值 / CSV 导出。声波用 Chromium fake media（`--use-fake-device-for-media-stream`）验证：
   按住后 21 根 `.voice-wave-bar` 的 `scaleY` 随音频变化（非恒定）、`--voice-level` 有起伏；
   上滑进入取消区后 `.voice-wave` 带 `is-cancel`、文案变「松开 取消」、松手不上传；
-  正常按住松手仍完成转写，页面无报错。
+  正常按住松手仍完成转写，页面无报错。另验证点击话筒会先调用 `getUserMedia`（fake media 下
+  无需按住即完成授权），授权被拒时留在文字模式并提示、不进入语音模式；允许后按住说话正常。
 
 ### 7.2.15 手机端 / PWA 布局与输入区（对齐 DeepSeek 手机网页）
 

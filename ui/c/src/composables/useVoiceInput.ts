@@ -187,6 +187,25 @@ function describeVoiceError(error: unknown): string {
   return '录音处理或识别失败，请重试'
 }
 
+/** 预申请麦克风权限的结果：失败时带一条用户能照着做的提示。 */
+export interface VoicePrimeResult {
+  ok: boolean
+  message?: string
+}
+
+/** 按统一约束取麦克风流；必须直接放在用户手势的调用栈里（iOS 对 getUserMedia 的硬性要求）。 */
+async function openMicStream(): Promise<MediaStream> {
+  return navigator.mediaDevices.getUserMedia({
+    audio: {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+    video: false,
+  })
+}
+
 /** 语音输入状态与动作。 */
 export function useVoiceInput(options: VoiceInputOptions) {
   const phase = ref<VoicePhase>('idle')
@@ -421,15 +440,7 @@ export function useVoiceInput(options: VoiceInputOptions) {
       }
       let media: MediaStream
       try {
-        media = await mediaDevices.getUserMedia({
-          audio: {
-            channelCount: 1,
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-          video: false,
-        })
+        media = await openMicStream()
       } catch (error) {
         closeAudioContext()
         options.onError(describeMediaError(error))
@@ -556,10 +567,36 @@ export function useVoiceInput(options: VoiceInputOptions) {
     resetSession()
   }
 
+  /**
+   * 预申请麦克风权限：点击话筒、还没按住说话时先触发系统授权确认框。
+   *
+   * 为什么要单独预申请：授权弹窗会打断按住手势（pointercancel），如果等到按住才弹，
+   * 用户允许后还得再按住一次。放到「点击话筒」这一步，弹窗结束后直接进入语音模式，
+   * 按住即可录音。注意：本函数第一个 await 就是 getUserMedia，调用方不能在它之前
+   * 再 await 权限查询之类的异步操作，否则 iOS 会认为不在用户手势里而拒绝弹窗。
+   * 拿到授权后立刻释放轨道，不提前占用麦克风；同一次页面打开内后续取流不会再弹。
+   */
+  async function prime(): Promise<VoicePrimeResult> {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function'
+    ) {
+      return { ok: false, message: '当前环境不支持语音输入，请使用 Safari / Chrome 并允许麦克风权限' }
+    }
+    try {
+      const media = await openMicStream()
+      media.getTracks().forEach((track) => track.stop())
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, message: describeMediaError(error) }
+    }
+  }
+
   onBeforeUnmount(() => {
     disposed = true
     resetSession()
   })
 
-  return { phase, elapsedMs, clock, waveBars, waveLevel, start, stop, cancel }
+  return { phase, elapsedMs, clock, waveBars, waveLevel, prime, start, stop, cancel }
 }

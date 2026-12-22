@@ -110,6 +110,7 @@ const {
   clock: voiceClock,
   waveBars: voiceBars,
   waveLevel: voiceLevel,
+  prime: primeVoice,
   start: startVoice,
   stop: stopVoice,
   cancel: cancelVoice,
@@ -126,6 +127,8 @@ const {
 
 /** 语音遮罩：按住（含开启麦克风）/ 录音 / 识别中都显示。 */
 const voiceOverlayVisible = computed(() => pressing.value || voicePhase.value !== 'idle')
+/** 点击话筒后正在等待系统麦克风授权确认（防止重复触发权限弹窗）。 */
+const voicePreparing = ref(false)
 
 /** 语音模式大按钮文案：随按住 / 取消 / 识别状态变化（微信式「按住 说话」→「松开 转文字」）。 */
 const holdTalkLabel = computed(() => {
@@ -157,6 +160,7 @@ const canSend = computed(
 
 /** 语音模式切换按钮的提示文案。 */
 const voiceButtonTitle = computed(() => {
+  if (voicePreparing.value) return '正在请求麦克风权限…'
   if (voiceMode.value) return '切换回键盘输入'
   return '切换到语音输入（按住说话）'
 })
@@ -309,10 +313,12 @@ async function loadSpeechConfig(): Promise<void> {
  * - 进入语音模式：记下当前光标，收起键盘，输入框换成整块「按住 说话」按钮；
  * - 切回文字模式：恢复输入框，聚焦并把光标放回原选区。
  * 按住 / 录音 / 识别中不允许切换，避免打断麦克风与上传。
+ * 进入语音模式前先在「点击话筒」这个用户手势里预申请麦克风权限：
+ * iOS PWA 每次重开都要重新确认一次，放在点击时弹系统确认框，就不会打断后面的按住手势。
  */
-function toggleVoiceMode(): void {
+async function toggleVoiceMode(): Promise<void> {
   if (!voiceAvailable.value || props.disabled || props.uploading) return
-  if (pressing.value || voicePhase.value !== 'idle') return
+  if (pressing.value || voicePhase.value !== 'idle' || voicePreparing.value) return
   if (voiceMode.value) {
     voiceMode.value = false
     const caret = voiceCaret.value
@@ -332,13 +338,25 @@ function toggleVoiceMode(): void {
     })
     return
   }
-  const element = textarea.value
-  const start = Math.min(element?.selectionStart ?? draft.value.length, draft.value.length)
-  const end = Math.max(start, Math.min(element?.selectionEnd ?? start, draft.value.length))
-  voiceCaret.value = { start, end }
-  // 进入语音模式先收起键盘，给大按钮和遮罩让出屏幕
-  element?.blur()
-  voiceMode.value = true
+  // 必须在点击调用栈里直接触发 getUserMedia：primeVoice 的第一个 await 就是权限请求
+  voicePreparing.value = true
+  try {
+    const result = await primeVoice()
+    if (!result.ok) {
+      message.error(result.message || '无法开启麦克风，请检查麦克风权限后重试')
+      return
+    }
+    if (props.disabled || props.uploading) return
+    const element = textarea.value
+    const start = Math.min(element?.selectionStart ?? draft.value.length, draft.value.length)
+    const end = Math.max(start, Math.min(element?.selectionEnd ?? start, draft.value.length))
+    voiceCaret.value = { start, end }
+    // 进入语音模式先收起键盘，给大按钮和遮罩让出屏幕
+    element?.blur()
+    voiceMode.value = true
+  } finally {
+    voicePreparing.value = false
+  }
 }
 
 /**
@@ -767,15 +785,16 @@ defineExpose({ focus })
             class="icon-btn voice-mode-btn"
             :class="{ on: voiceMode }"
             type="button"
-            :disabled="disabled || uploading || pressing || voicePhase !== 'idle'"
+            :disabled="disabled || uploading || pressing || voicePhase !== 'idle' || voicePreparing"
             :title="voiceButtonTitle"
             :aria-label="voiceButtonTitle"
             :aria-pressed="voiceMode"
             @click="toggleVoiceMode"
           >
+            <LoadingOutlined v-if="voicePreparing" spin />
             <!-- 语音模式显示键盘图标（切回打字），文字模式显示麦克风图标（进入按住说话） -->
             <svg
-              v-if="voiceMode"
+              v-else-if="voiceMode"
               viewBox="0 0 24 24"
               width="16"
               height="16"
