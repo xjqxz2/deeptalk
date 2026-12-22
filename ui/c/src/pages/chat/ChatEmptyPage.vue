@@ -159,6 +159,8 @@ onMounted(() => {
   width: 100%;
   padding: 32px 24px 12px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .empty-hero {

@@ -76,8 +76,12 @@ withDefaults(
 .auth-shell {
   display: grid;
   grid-template-columns: 620px minmax(0, 1fr);
+  height: 100%;
   min-height: 100vh;
   min-height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background: var(--dt-surface);
 }
 

@@ -567,10 +567,32 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
 - **顶栏（`ChatTopbar.vue`）**：`@media (max-width:640px)` 的 padding 必须保留
   `env(safe-area-inset-top/right/left)`（之前写成 `padding: 0 12px` 会把刘海/灵动岛安全区清零，
   顶栏会顶进状态栏）；同时隐藏 `.more-btn`、标题 15px、底边线用 `--dt-line-soft`，保持紧凑。
+- **整页锁死、不可拖动（PWA 像原生 App 一样固定，2026-12-22）**：`styles/global.css` 里
+  `html, body, #app` 必须 `height:100%; overflow:hidden; overscroll-behavior:none`，
+  **不要再写 `@media (max-width:768px) { body { overflow:auto } }`**——之前就是它在 PWA 里让
+  非滚动区域（顶栏、Logo、输入框卡片）一拖动整页就跟着位移/回弹。`utils/viewportLock.ts` 的
+  `lockPageDrag()` 在 `main.ts` 捕获阶段拦 `touchmove`：只有落点在**真正可滚动的容器**
+  （`overflow-y/x` 为 `auto/scroll/overlay` 且 `scrollHeight > clientHeight` /
+  `scrollWidth > clientWidth`）或输入控件时才放行原生滚动，其余 `preventDefault()`。
+  判定必须看「内容真的溢出」而不是只看 `overflow:auto`，否则空态页（`.empty-main` 内容不溢出）
+  仍会被放行；只拦 `touchmove`，不要拦 `touchstart`/`pointer*`，否则侧栏边缘滑出、按住说话、
+  按钮点击都会坏。CSS 管根滚动链，JS 兜 iOS WebView 的橡皮筋回弹。
+- **每个页面自己负责滚动**：外层 `.chat-content` 是 `overflow:hidden`，挂在 ChatLayout 下的列表页
+  （`tasks-page` / `personal-page` / `store-page` / `memory-page`）必须
+  `height:100%; overflow-y:auto; overscroll-behavior:contain`；`MemoryPage` 之前漏了这三条，
+  长列表被直接裁掉滚不到底。`ChatEmptyPage .empty-main`、`ChatSidebar .history/.collapsed-body`、
+  `AppPanel` 列表、`ThinkingPanel .thinking-content` 都要 `overscroll-behavior: contain`。
+  `AuthLayout` 的 `.auth-shell` 自己成为滚动容器（`height:100%; overflow-y:auto;
+  overscroll-behavior:contain`），否则根容器锁死后小屏/键盘弹起时登录表单会被裁掉；
+  `SharePage` 原本就是独立滚动容器。
 - **测试**：Playwright 手机触屏上下文断言空态 `.empty-dock` 底边 == 视口高、`.empty-hero` 中心与
   `.empty-main` 中心 ±2px、输入卡片 `border-radius:24px` + 有阴影；会话页 `.composer-dock` 贴底、
   `.messages-scroll` 底边接 dock 顶边、用户气泡 `rgb(238, 242, 255)` / 16px；同时验证语音模式大按钮
-  在新卡片里仍可按住转写；桌面空态与深色模式各截一张检查。
+  在新卡片里仍可按住转写；桌面空态与深色模式各截一张检查。固定视口另用 CDP 触摸断言：
+  根元素 `overflow:hidden` / `overscroll-behavior:none`、文档 `scrollHeight == clientHeight`；
+  拖顶栏/Logo/输入框卡片时 `touchmove.defaultPrevented === true` 且页面位置不变；拖消息列表与
+  记忆页时 `defaultPrevented === false` 且内部 `scrollTop` 真的变化；侧栏边缘滑出与按住说话
+  在 `lockPageDrag()` 启用后仍正常；`/memory` 长列表可滚到底、`/login` 矮窗口可滚到提交按钮。
 
 ### 7.3 小程序 WebSocket
 

@@ -1,15 +1,21 @@
 /* C 端应用级样式：只放跨页面但无法归入共享主题的规则 */
+
+/*
+ * PWA / 手机端固定视口：整页像原生 App 一样钉在屏幕上，不能整页拖动、回弹或下拉刷新。
+ * 之前 @media (max-width:768px) 把 body 设成 overflow:auto，在 PWA 里拖非滚动区域
+ * （顶栏、Logo、输入框卡片）时整页都会跟着位移；根容器锁死后，滚动只发生在页面内部
+ * 各自的滚动容器里（messages-scroll / empty-main / 列表页 / 登录页 / 分享页 / 弹层）。
+ */
+html,
+body,
 #app {
-  min-height: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 body {
-  overflow: hidden;
-}
-
-/* 移动端允许页面自身滚动，避免输入法弹出时布局抖动 */
-@media (max-width: 768px) {
-  body {
-    overflow: auto;
-  }
+  /* 禁止文档级滚动链与 iOS 橡皮筋回弹（overscroll-behavior 需要作用在根滚动容器上） */
+  overscroll-behavior: none;
+  -webkit-overflow-scrolling: auto;
 }

@@ -474,6 +474,7 @@ watch(listRef, (element) => {
   height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--dt-surface);
   -webkit-overflow-scrolling: touch;
 }

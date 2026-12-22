@@ -776,6 +776,7 @@ onBeforeUnmount(() => {
   justify-content: flex-start;
   text-align: left;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* 桌面网格：一行多列，图标在上、名字在下，接近 Windows 桌面的观感 */

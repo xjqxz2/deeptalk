@@ -226,8 +226,12 @@ onMounted(load)
 <style scoped>
 .memory-page {
   max-width: 760px;
+  height: 100%;
   margin: 0 auto;
   padding: 24px 16px 64px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .page-head {

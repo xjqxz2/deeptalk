@@ -804,6 +804,7 @@ function conversationTime(item: Conversation): string {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px 0 12px;
   margin-right: -4px;
   padding-right: 4px;
@@ -995,6 +996,7 @@ function conversationTime(item: Conversation): string {
   min-height: 0;
   padding: 10px 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .rail-btn {

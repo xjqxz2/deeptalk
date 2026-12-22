@@ -260,6 +260,7 @@ const hasBody = computed(() => Boolean(props.reasoning) || viewedSources.value.l
 .thinking-content {
   max-height: 260px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   color: var(--dt-text-muted);
   font-size: 12px;
   line-height: 20px;
