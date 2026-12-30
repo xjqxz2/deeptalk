@@ -630,6 +630,10 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   `routerHistoryMessages=4` 条 user/assistant 文本（每条截断到 `routerHistoryRunes=800`），
   不再把系统提示、技能、摘要和整段历史发给路由器；首字节超时 2s、总超时 3s，失败或输出不可解析时
   回退 `upstream.reasoning_effort`（默认 `high`）。
+- **路由器输入必须折叠成一条 user 消息**（`buildRouterInput`：「最近对话（仅作背景）+ 当前问题 +
+  只输出等级」），不要把历史按多轮 `messages` 原样下发：模型看到「用户问 + 助手答」的上下文会顺着
+  继续回答当前问题（实测多轮后路由器直接输出 SSE 讲解，只能被 `max_tokens=16` 截断并回退）。
+  角色上不要给路由器留 assistant 轮。
 - 路由结果 `none/low/high/max` 原样传给主请求；`none` 时 `effectiveThinking=false`、不产生
   reasoning 事件。**不要再把 `none` 强制改成 `low`，也不要用 `medium`**（等于 high）。
   `meta.deep_thinking` 在路由前发出、固定为 true，前端不使用；本轮是否思考以是否收到 `reasoning`

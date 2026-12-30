@@ -116,16 +116,19 @@ func TestRouteReasoningUsesThinkingOffAndRecentHistory(t *testing.T) {
 		t.Fatalf("router reasoning_effort = %v, want none", captured["reasoning_effort"])
 	}
 	messages, _ := captured["messages"].([]any)
-	if len(messages) != 4 {
-		t.Fatalf("router messages = %d, want system + 3 recent", len(messages))
+	if len(messages) != 2 {
+		t.Fatalf("router messages = %d, want system + one folded user message", len(messages))
 	}
 	first, _ := messages[0].(map[string]any)
 	if first["role"] != "system" || first["content"] != reasoningRouterPrompt {
 		t.Fatalf("unexpected router system prompt: %v", first)
 	}
-	last, _ := messages[len(messages)-1].(map[string]any)
-	if last["content"] != "当前问题" {
-		t.Fatalf("last router message = %v", last["content"])
+	last, _ := messages[1].(map[string]any)
+	input, _ := last["content"].(string)
+	if last["role"] != "user" || !strings.Contains(input, "最近对话") ||
+		!strings.Contains(input, "旧问题") || !strings.Contains(input, "旧回答") ||
+		!strings.Contains(input, "当前问题") || !strings.Contains(input, "不要回答问题") {
+		t.Fatalf("unexpected router input: %v", last)
 	}
 }
 

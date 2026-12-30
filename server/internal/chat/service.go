@@ -1531,7 +1531,7 @@ high
 max
 用户：帮我写一个 Python 函数判断回文
 low
-只输出 none、low、high、max 中的一个词，不要输出解释、标点或 Markdown。`
+只输出 none、low、high、max 中的一个词，不要回答问题，不要输出解释、标点或 Markdown。`
 
 const (
 	// 路由器只需要看懂当前问题与最近上下文；整段历史会让长对话每次路由都
@@ -1605,6 +1605,38 @@ func routerHistory(history []provider.ChatMessage) []provider.ChatMessage {
 	return recent
 }
 
+// buildRouterInput 把最近对话折叠成一条 user 消息交给路由器。
+// 不把历史直接作为多轮 messages 下发：模型看到「用户提问 + 助手回答」的上下文时
+// 容易顺着继续回答当前问题，而不是输出强度等级（实测长对话后路由器直接开始答 SSE）。
+// 这里用「背景 + 当前问题 + 只输出等级」的单条指令，角色上根本没有可以继续写的 assistant 轮。
+func buildRouterInput(history []provider.ChatMessage) string {
+	recent := routerHistory(history)
+	if len(recent) == 0 {
+		return ""
+	}
+	current := recent[len(recent)-1]
+	previous := recent[:len(recent)-1]
+	var builder strings.Builder
+	if len(previous) > 0 {
+		builder.WriteString("最近对话（仅作背景，不要回答其中的问题）：\n")
+		for _, message := range previous {
+			role := "用户"
+			if message.Role == RoleAssistant {
+				role = "助手"
+			}
+			builder.WriteString(role)
+			builder.WriteString("：")
+			builder.WriteString(message.Content)
+			builder.WriteString("\n")
+		}
+		builder.WriteString("\n")
+	}
+	builder.WriteString("当前问题：\n")
+	builder.WriteString(current.Content)
+	builder.WriteString("\n\n只输出 none、low、high、max 中的一个词，不要回答问题。")
+	return builder.String()
+}
+
 // routeReasoning 让模型在关闭思考的模式下做一次轻量路由；
 // 失败或输出不可解析时回退到配置的兜底档位（默认 high），不会因为路由失败而失去回答。
 func (s *Service) routeReasoning(ctx context.Context, model *provider.Model, prov *provider.Provider, history []provider.ChatMessage) string {
@@ -1612,13 +1644,14 @@ func (s *Service) routeReasoning(ctx context.Context, model *provider.Model, pro
 	if model == nil || prov == nil {
 		return fallback
 	}
-	recent := routerHistory(history)
-	if len(recent) == 0 {
+	routerInput := buildRouterInput(history)
+	if routerInput == "" {
 		return fallback
 	}
-	messages := make([]provider.ChatMessage, 0, len(recent)+1)
-	messages = append(messages, provider.ChatMessage{Role: "system", Content: reasoningRouterPrompt})
-	messages = append(messages, recent...)
+	messages := []provider.ChatMessage{
+		{Role: "system", Content: reasoningRouterPrompt},
+		{Role: "user", Content: routerInput},
+	}
 	routeCtx, cancel := context.WithTimeout(ctx, routerTimeout)
 	defer cancel()
 	var output strings.Builder
