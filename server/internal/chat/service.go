@@ -1550,11 +1550,19 @@ var reasoningEffortPattern = regexp.MustCompile(`(?i)\b(none|minimal|low|medium|
 // minimal→low、ultra→max（与 DeepSeek 自己的映射一致）。
 func normalizeReasoningEffort(raw, fallback string) string {
 	fallback = canonicalReasoningEffort(fallback, provider.ReasoningEffortHigh)
+	if effort, ok := parseReasoningEffort(raw); ok {
+		return effort
+	}
+	return fallback
+}
+
+// parseReasoningEffort 从模型输出里解析档位；ok=false 表示没有可识别档位。
+func parseReasoningEffort(raw string) (string, bool) {
 	tokens := reasoningEffortPattern.FindAllString(strings.ToLower(raw), -1)
 	if len(tokens) == 0 {
-		return fallback
+		return "", false
 	}
-	return canonicalReasoningEffort(tokens[len(tokens)-1], fallback)
+	return canonicalReasoningEffort(tokens[len(tokens)-1], ""), true
 }
 
 func canonicalReasoningEffort(token, fallback string) string {
@@ -1628,8 +1636,8 @@ func (s *Service) routeReasoning(ctx context.Context, model *provider.Model, pro
 		return fallback
 	}
 	raw := output.String()
-	effort := normalizeReasoningEffort(raw, "")
-	if effort == "" {
+	effort, ok := parseReasoningEffort(raw)
+	if !ok {
 		// 正常只会是一个档位词；输出为空/无法识别时留痕，方便排查上游是否吞掉了协议字段。
 		slog.Warn("reasoning router output unrecognized", "raw", truncateRunes(strings.TrimSpace(raw), 80), "fallback", fallback)
 		return fallback
