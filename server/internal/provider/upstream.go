@@ -134,15 +134,9 @@ func (s *Service) StreamCompletionWithTools(
 		payload["tools"] = tools
 		payload["tool_choice"] = "auto"
 	}
-	if deepThinking {
-		// DeepSeek 兼容 reasoning_effort；不支持的厂商会忽略该字段。
-		// 强度由服务端配置统一控制，避免前端硬编码 high。
-		effort := strings.TrimSpace(reasoningEffort)
-		if effort == "" {
-			effort = "medium"
-		}
-		payload["reasoning_effort"] = effort
-	}
+	// 必须显式发送：DeepSeek V4.1 省略 reasoning_effort 时默认开启思考且 effort=high，
+	// 所以“不思考”（deepThinking=false）要发 none，而不是省略字段。
+	payload["reasoning_effort"] = ResolveReasoningEffort(deepThinking, reasoningEffort)
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return usage, toolCalls, err

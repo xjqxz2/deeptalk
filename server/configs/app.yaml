@@ -50,8 +50,9 @@ cors:
 upstream:
   # 输出预算与生成超时属于后台「系统设置」，存数据库、可在管理端随时调整，
   # 因此不再写进本文件；这里的零值表示使用代码内置默认（384K / 30s）。
-  # 深度思考强度：low / medium / high；仅在用户开启深度思考时发送 reasoning_effort
-  reasoning_effort: medium
+  # 思考强度兜底档位：none / low / high / max。正常由路由器按题选择，
+  # 仅在路由失败或本轮没有文字可路由（如纯图片）时使用。
+  reasoning_effort: high
 
 context:
   # 达到模型上下文窗口的 85% 时，异步压缩最老的一段对话

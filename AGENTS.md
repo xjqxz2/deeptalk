@@ -613,6 +613,35 @@ push main / 打 v* tag → GitHub Actions（.github/workflows/docker.yml）
   记忆页时 `defaultPrevented === false` 且内部 `scrollTop` 真的变化；侧栏边缘滑出与按住说话
   在 `lockPageDrag()` 启用后仍正常；`/memory` 长列表可滚到底、`/login` 矮窗口可滚到提交按钮。
 
+### 7.2.16 思考强度路由（reasoning_effort，2026-12-30）
+
+- **OpenAI 兼容模式下，DeepSeek V4.1 的 `reasoning_effort` 只认 `none / low / high / max`**：
+  `none` 关闭思考，其余档位开启思考；**省略该字段时默认开启思考且按 high 执行**
+  （`medium` 会被上游映射成 `high`、`minimal`→`low`、`xhigh`→`high`、`ultra`→`max`）。
+  所以「关闭思考」必须**显式发送 `none`**，不能靠省略字段——这是切换 OpenAI 协议后最关键的坑。
+- `provider.ResolveReasoningEffort(deepThinking, effort)` 统一归一档位：`deepThinking=false` 一律
+  `none`；Chat Completions 写 `reasoning_effort`，Responses 写 `reasoning.effort`。
+  **标题生成、长期记忆提取、检索路由、上下文压缩、思考强度路由器**等辅助调用都传 `deepThinking=false`，
+  过去省略字段在 OpenAI 模式下会隐性按 high 思考（拖慢首字、浪费 token），现在都被显式关闭。
+  （Anthropic 适配器仍走 `thinking` 开关 + `budget_tokens`，不读取 low/high/max；要按档位生效必须用
+  OpenAI 兼容的 `chat` / `responses` 协议。）
+- **主回答的档位由 `chat.Service.routeReasoning` 决定**：路由器自己也是 `deepThinking=false` +
+  `reasoning_effort=none`（不要给它开思考，也不要改成省略字段）；只带最近
+  `routerHistoryMessages=4` 条 user/assistant 文本（每条截断到 `routerHistoryRunes=800`），
+  不再把系统提示、技能、摘要和整段历史发给路由器；首字节超时 2s、总超时 3s，失败或输出不可解析时
+  回退 `upstream.reasoning_effort`（默认 `high`）。
+- 路由结果 `none/low/high/max` 原样传给主请求；`none` 时 `effectiveThinking=false`、不产生
+  reasoning 事件。**不要再把 `none` 强制改成 `low`，也不要用 `medium`**（等于 high）。
+  `meta.deep_thinking` 在路由前发出、固定为 true，前端不使用；本轮是否思考以是否收到 `reasoning`
+  事件为准。
+- `upstream.reasoning_effort` 只是路由失败 / 本轮没有文字可路由（如纯图片）时的兜底档位，
+  不是用户开关；不要把它重新做成「始终发送的固定强度」。
+- **不要改成「本地规则判断思考强度」**：用户明确要求保留模型判定（2026-12-30），
+  优化只做在「路由器显式关思考 + 缩短路由输入 + 超时收敛」上。
+- **测试**：`internal/provider/reasoning_test.go` 覆盖档位归一以及 chat / responses 请求体是否
+  显式带 `none`/档位；`internal/chat/reasoning_route_test.go` 覆盖路由输出解析、历史裁剪、
+  路由器请求 `reasoning_effort=none`、失败回退与超时上界。
+
 ### 7.3 小程序 WebSocket
 
 `/api/v1/c/ws`，帧格式 `{type, ...}`：`send / stop / interject`。**`ws.send(frame)` 内部已经 `JSON.stringify`，调用方必须传对象，不能传字符串**（否则服务端解析失败直接断连）。

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -141,7 +142,9 @@ func NewService(db *gorm.DB, providers *provider.Service, users *user.Service, s
 		cfg.FirstByteTimeout = 30 * time.Second
 	}
 	if cfg.ReasoningEffort == "" {
-		cfg.ReasoningEffort = "medium"
+		cfg.ReasoningEffort = provider.ReasoningEffortHigh
+	} else {
+		cfg.ReasoningEffort = normalizeReasoningEffort(cfg.ReasoningEffort, provider.ReasoningEffortHigh)
 	}
 	if cfg.CompactRatio <= 0 || cfg.CompactRatio >= 1 {
 		cfg.CompactRatio = 0.85
@@ -383,7 +386,8 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 			UpdatedAt: ptr(time.Now()),
 		})
 	}
-	// 思维链始终开启：用户要求任何时候都能看到思考过程，不再按问题长短自动关闭。
+	// meta 在路由之前就要发出，这里先按 true 占位（前端不使用该字段）；
+	// 路由结束后按实际 effort 更新：none 会真正关闭思考，不再产生 reasoning 事件。
 	effectiveThinking := true
 	maxTokens := s.cfg.MaxOutputTokens
 	if s.settings != nil {
@@ -450,19 +454,18 @@ func (s *Service) Stream(ctx context.Context, userID, conversationID uint, in St
 	// 达到 85% 时后台压缩最老的一段；当前请求继续使用已经构建好的旧上下文。
 	s.maybeCompact(conv, model, prov, historyTokens, userMsg.ID)
 
-	// 每个实质问题都由模型在关闭思维链的模式下选择 none/low/medium/high；
-	// 前端不再提供深度思考开关。
-	reasoningEffort := "medium"
+	// 每个实质问题都由路由器在显式关闭思考的模式下选择 none/low/high/max；
+	// 前端不再提供深度思考开关。none 会真正关闭思考（reasoning_effort=none），
+	// 其余档位原样传给上游。
+	reasoningEffort := normalizeReasoningEffort(s.cfg.ReasoningEffort, provider.ReasoningEffortHigh)
 	if strings.TrimSpace(userMsg.Content) != "" {
-		// 仍然按问题难度决定思考「深度」，但不再允许 none：思维链始终开放，
-		// 最轻也走 low，保证前端总能看到思考过程。
+		routeStart := time.Now()
 		effort := s.routeReasoning(ctx, model, prov, history)
-		slog.Info("reasoning routed", "conversation_id", conv.ID, "effort", effort)
-		if effort == "none" || effort == "" {
-			effort = "low"
-		}
+		slog.Info("reasoning routed", "conversation_id", conv.ID, "effort", effort,
+			"ms", time.Since(routeStart).Milliseconds())
 		reasoningEffort = effort
 	}
+	effectiveThinking = reasoningEffort != provider.ReasoningEffortNone
 	// 联网由模型通过 web_search 工具按需调用；不在这里预先搜索。
 	var toolSources []search.Result
 	var uiMessages []map[string]any
@@ -1514,47 +1517,106 @@ func (s *Service) retrieve(ctx context.Context, assistant *Message, query string
 	return items
 }
 
-const reasoningRouterPrompt = `你是小橘的思考强度路由器。请基于完整对话判断“回答这道题需要多深的思维链”，只输出一个等级：
-none：问候、寒暄、简单确认、单步事实、直接翻译，不需要推理；
+const reasoningRouterPrompt = `你是小橘的思考强度路由器。根据当前问题和最近几轮对话，判断回答需要多深的思考，只输出一个等级：
+none：问候、寒暄、感谢、简单确认、直接翻译、纯事实复述，不需要推理，关闭思考；
 low：简单解释、单步代码、短问答，想一两步即可；
-medium：多步推理、方案设计、代码调试、需要权衡取舍；
-high：复杂架构、数学证明、长链路排障、需要反复验证的难题。
+high：多步推理、方案设计、代码调试、需要权衡取舍；
+max：复杂架构、数学证明、长链路排障、需要反复验证的难题。
 示例：
 用户：HI
 none
-用户：你好呀
-none
 用户：解释一下 SSE 和 WebSocket 的区别
-medium
-用户：设计一个高并发分布式任务系统
 high
-只输出 none、low、medium、high 中的一个词，不要输出解释、标点或 Markdown。`
+用户：设计一个高并发分布式任务系统
+max
+用户：帮我写一个 Python 函数判断回文
+low
+只输出 none、low、high、max 中的一个词，不要输出解释、标点或 Markdown。`
 
-// routeReasoning 让模型在关闭思维链的情况下做一次轻量路由；
-// 失败或输出不可解析时回退到 medium，保证不会因为路由失败而失去回答。
-func (s *Service) routeReasoning(ctx context.Context, model *provider.Model, prov *provider.Provider, history []provider.ChatMessage) string {
-	if model == nil || prov == nil {
-		return "medium"
+const (
+	// 路由器只需要看懂当前问题与最近上下文；整段历史会让长对话每次路由都
+	// 重新 prefill 一遍，既慢又费 token。
+	routerHistoryMessages = 4
+	routerHistoryRunes    = 800
+	// 路由器显式关闭思考后通常 1 秒内返回；超时宁可回退，也不能让用户干等。
+	routerFirstByteTimeout = 2 * time.Second
+	routerTimeout          = 3 * time.Second
+)
+
+var reasoningEffortPattern = regexp.MustCompile(`(?i)\b(none|minimal|low|medium|high|xhigh|max|ultra)\b`)
+
+// normalizeReasoningEffort 把模型输出/配置归一成 none/low/high/max。
+// 兼容模型偶尔多说的字（取最后一个匹配词）以及旧档位：medium/xhigh→high、
+// minimal→low、ultra→max（与 DeepSeek 自己的映射一致）。
+func normalizeReasoningEffort(raw, fallback string) string {
+	fallback = canonicalReasoningEffort(fallback, provider.ReasoningEffortHigh)
+	tokens := reasoningEffortPattern.FindAllString(strings.ToLower(raw), -1)
+	if len(tokens) == 0 {
+		return fallback
 	}
-	routerSystem := reasoningRouterPrompt
-	for _, message := range history {
-		// 主提示词可能是 systemPrompt + Skill + 应用说明，用前缀判断而不是全等
-		if message.Role == "system" && !strings.HasPrefix(message.Content, systemPrompt) {
-			routerSystem += "\n\n" + message.Content
-		}
+	return canonicalReasoningEffort(tokens[len(tokens)-1], fallback)
+}
+
+func canonicalReasoningEffort(token, fallback string) string {
+	switch strings.ToLower(strings.TrimSpace(token)) {
+	case provider.ReasoningEffortNone:
+		return provider.ReasoningEffortNone
+	case provider.ReasoningEffortLow, "minimal":
+		return provider.ReasoningEffortLow
+	case provider.ReasoningEffortMax, "ultra":
+		return provider.ReasoningEffortMax
+	case provider.ReasoningEffortHigh, "medium", "xhigh":
+		return provider.ReasoningEffortHigh
+	default:
+		return fallback
 	}
-	forked := make([]provider.ChatMessage, 0, len(history)+1)
-	forked = append(forked, provider.ChatMessage{Role: "system", Content: routerSystem})
-	for _, message := range history {
-		if message.Role == "system" {
+}
+
+// routerHistory 只取最近几条 user/assistant 文本交给路由器。
+// 系统提示（人格、边界、技能、应用说明）与摘要不参与判断，避免把 1 万多 token
+// 的固定前缀重复发给路由器；单条过长时截断，当前问题通常在前 800 字内。
+func routerHistory(history []provider.ChatMessage) []provider.ChatMessage {
+	recent := make([]provider.ChatMessage, 0, routerHistoryMessages)
+	for i := len(history) - 1; i >= 0 && len(recent) < routerHistoryMessages; i-- {
+		message := history[i]
+		if message.Role != RoleUser && message.Role != RoleAssistant {
 			continue
 		}
-		forked = append(forked, message)
+		content := strings.TrimSpace(message.Content)
+		if content == "" {
+			continue
+		}
+		recent = append(recent, provider.ChatMessage{
+			Role:    message.Role,
+			Content: truncateRunes(content, routerHistoryRunes),
+		})
 	}
-	routeCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	for i, j := 0, len(recent)-1; i < j; i, j = i+1, j-1 {
+		recent[i], recent[j] = recent[j], recent[i]
+	}
+	return recent
+}
+
+// routeReasoning 让模型在关闭思考的模式下做一次轻量路由；
+// 失败或输出不可解析时回退到配置的兜底档位（默认 high），不会因为路由失败而失去回答。
+func (s *Service) routeReasoning(ctx context.Context, model *provider.Model, prov *provider.Provider, history []provider.ChatMessage) string {
+	fallback := normalizeReasoningEffort(s.cfg.ReasoningEffort, provider.ReasoningEffortHigh)
+	if model == nil || prov == nil {
+		return fallback
+	}
+	recent := routerHistory(history)
+	if len(recent) == 0 {
+		return fallback
+	}
+	messages := make([]provider.ChatMessage, 0, len(recent)+1)
+	messages = append(messages, provider.ChatMessage{Role: "system", Content: reasoningRouterPrompt})
+	messages = append(messages, recent...)
+	routeCtx, cancel := context.WithTimeout(ctx, routerTimeout)
 	defer cancel()
 	var output strings.Builder
-	_, err := s.providers.StreamCompletion(routeCtx, prov, model.ModelID, forked, false, "", 16, 4*time.Second,
+	// 路由器本身必须显式关闭思考：OpenAI 协议里省略 reasoning_effort 会默认按 high 思考。
+	_, err := s.providers.StreamCompletion(routeCtx, prov, model.ModelID, messages,
+		false, provider.ReasoningEffortNone, 16, routerFirstByteTimeout,
 		func(ev provider.StreamEvent) error {
 			if ev.Kind == "content" {
 				output.WriteString(ev.Delta)
@@ -1562,21 +1624,9 @@ func (s *Service) routeReasoning(ctx context.Context, model *provider.Model, pro
 			return nil
 		})
 	if err != nil {
-		return "medium"
+		return fallback
 	}
-	raw := strings.ToLower(strings.TrimSpace(output.String()))
-	switch {
-	case strings.Contains(raw, "none"):
-		return "none"
-	case strings.Contains(raw, "high"):
-		return "high"
-	case strings.Contains(raw, "low"):
-		return "low"
-	case strings.Contains(raw, "medium"):
-		return "medium"
-	default:
-		return "medium"
-	}
+	return normalizeReasoningEffort(output.String(), fallback)
 }
 
 const searchRouterPrompt = `你是小橘的检索路由器。根据用户问题，选择 1–2 个最合适的搜索来源，并提取真正适合搜索引擎的关键词：

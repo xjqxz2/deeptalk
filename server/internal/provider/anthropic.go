@@ -76,7 +76,7 @@ func (s *Service) streamAnthropic(
 	if len(toolList) > 0 {
 		payload["tools"] = toolList
 	}
-	if deepThinking {
+	if ResolveReasoningEffort(deepThinking, reasoningEffort) != ReasoningEffortNone {
 		budget := maxTokens / 2
 		if budget < 2048 {
 			budget = 2048

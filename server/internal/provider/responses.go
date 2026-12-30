@@ -79,13 +79,14 @@ func (s *Service) streamResponses(
 		payload["tools"] = toolList
 		payload["tool_choice"] = "auto"
 	}
-	if deepThinking {
-		effort := strings.TrimSpace(reasoningEffort)
-		if effort == "" {
-			effort = "medium"
-		}
-		payload["reasoning"] = map[string]any{"effort": effort, "summary": "auto"}
+	// 与 Chat Completions 同理：省略 reasoning 会默认按 high 思考，
+	// 非思考调用必须显式发 none。
+	effort := ResolveReasoningEffort(deepThinking, reasoningEffort)
+	reasoning := map[string]any{"effort": effort}
+	if effort != ReasoningEffortNone {
+		reasoning["summary"] = "auto"
 	}
+	payload["reasoning"] = reasoning
 	endpoint := strings.TrimRight(p.BaseURL, "/") + "/responses"
 	body, firstByte, cleanup, err := s.postStream(ctx, p, endpoint, key, payload, func(req *http.Request) {
 		req.Header.Set("Authorization", "Bearer "+key)

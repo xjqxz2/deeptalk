@@ -72,7 +72,7 @@ openssl rand -hex 32
 | `auth.session_ttl_hours` | `168` | 会话有效期 |
 | `auth.default_quota_tokens` | `4000000` | 新用户默认额度 |
 | `security.sign_mode` | `log` | 写请求签名：`off` / `log` / `enforce` |
-| `upstream.reasoning_effort` | `medium` | 深度思考强度 |
+| `upstream.reasoning_effort` | `high` | 思考强度兜底档位（`none`/`low`/`high`/`max`），正常由路由器按题选择 |
 | `context.compact_ratio` | `0.85` | 上下文压缩触发比例 |
 | `web_search.enabled` | `true` | 是否启用联网检索 |
 | `web_search.obscura_bin` | `obscura` | Obscura 可执行文件 |

@@ -381,11 +381,17 @@ func validateConfig(cfg *Config) error {
 		cfg.Context.IdleMinTokens = 16000
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.Upstream.ReasoningEffort)) {
-	case "low", "medium", "high":
+	case "none", "low", "high", "max":
 		cfg.Upstream.ReasoningEffort = strings.ToLower(strings.TrimSpace(cfg.Upstream.ReasoningEffort))
+	case "minimal":
+		cfg.Upstream.ReasoningEffort = "low"
+	case "medium", "xhigh":
+		cfg.Upstream.ReasoningEffort = "high"
+	case "ultra":
+		cfg.Upstream.ReasoningEffort = "max"
 	default:
-		// 默认中等强度：只有用户主动开启深度思考时才会发送给上游
-		cfg.Upstream.ReasoningEffort = "medium"
+		// 路由失败/无文本可路由时的兜底档位；DeepSeek 自身默认也是 high
+		cfg.Upstream.ReasoningEffort = "high"
 	}
 	if cfg.WebSearch.ObscuraBin == "" {
 		cfg.WebSearch.ObscuraBin = "obscura"
