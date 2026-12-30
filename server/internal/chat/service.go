@@ -1624,9 +1624,17 @@ func (s *Service) routeReasoning(ctx context.Context, model *provider.Model, pro
 			return nil
 		})
 	if err != nil {
+		slog.Warn("reasoning router failed", "error", err, "fallback", fallback)
 		return fallback
 	}
-	return normalizeReasoningEffort(output.String(), fallback)
+	raw := output.String()
+	effort := normalizeReasoningEffort(raw, "")
+	if effort == "" {
+		// 正常只会是一个档位词；输出为空/无法识别时留痕，方便排查上游是否吞掉了协议字段。
+		slog.Warn("reasoning router output unrecognized", "raw", truncateRunes(strings.TrimSpace(raw), 80), "fallback", fallback)
+		return fallback
+	}
+	return effort
 }
 
 const searchRouterPrompt = `你是小橘的检索路由器。根据用户问题，选择 1–2 个最合适的搜索来源，并提取真正适合搜索引擎的关键词：
